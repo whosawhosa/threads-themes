@@ -152,6 +152,7 @@
     if (!settings.enabled || !ui) return;
     clearTimeout(scrapeTimer);
     scrapeTimer = setTimeout(() => {
+      scrapeTimer = null;
       if (!settings.enabled || !ui || !window.TO_PARSER) return;
       const scraped = window.TO_PARSER.scrapePage();
       ui.ingestScrapedData(scraped);
@@ -190,6 +191,7 @@
       observer = null;
     }
     clearTimeout(scrapeTimer);
+    scrapeTimer = null;
   }
 
   function activate() {
@@ -255,6 +257,12 @@
       }
     }
   }, 500);
+
+  // Passive foreground check: read the existing DOM, never fetch or reload.
+  // MutationObserver remains the main update mechanism.
+  setInterval(() => {
+    if (settings.enabled && ui?.canCheckForNewPosts() && !scrapeTimer) scheduleScrape(0);
+  }, 30000);
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

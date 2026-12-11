@@ -630,6 +630,33 @@ html.to-outlook-active::before {
   background: rgba(71, 158, 245, 0.16);
 }
 
+.to-new-posts-notice {
+  flex-shrink: 0;
+}
+.to-new-posts-notice:empty {
+  display: none;
+}
+#to-outlook-root .to-new-posts-btn {
+  width: 100%;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--to-bg-selected);
+  color: var(--to-accent);
+  border-bottom: 1px solid var(--to-border);
+  font-size: 13px;
+  font-weight: 600;
+}
+#to-outlook-root .to-new-posts-btn:hover {
+  background: var(--to-bg-hover);
+}
+#to-outlook-root .to-new-posts-btn:focus-visible {
+  outline: 2px solid var(--to-accent);
+  outline-offset: -2px;
+}
+
 .to-list-scroll {
   flex: 1;
   overflow-y: auto;

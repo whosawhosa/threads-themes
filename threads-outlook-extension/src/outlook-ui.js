@@ -160,6 +160,10 @@
 
       this.feedPosts = new Map();
       this.feedOrder = [];
+      // Pending head-of-feed posts are not counted or rendered until accepted.
+      this.pendingNewPosts = new Map();
+      this.homeFeedPath = null;
+      this.homeFeedAnchor = null;
       this.repliesByPostId = new Map();
 
       // Right-sidebar data from Threads, shown in their own folders.
@@ -279,6 +283,7 @@
                 <aside class="to-folder-pane" id="to-folder-pane"></aside>
                 <section class="to-list-pane" id="to-list-pane">
                   <div class="to-list-header" id="to-list-header"></div>
+                  <div class="to-new-posts-notice" id="to-new-posts-notice" role="status" aria-live="polite"></div>
                   <div class="to-list-scroll" id="to-list-scroll"></div>
                 </section>
               </div>
@@ -398,12 +403,15 @@
       if (!scraped) return;
       if (scraped.mode === 'detail-loading') return;
 
-      let listChanged = scraped.mode !== this.lastScrapedMode;
+      const previousMode = this.lastScrapedMode;
+      let listChanged = scraped.mode !== previousMode;
       let readingChanged = false;
+      let noticeChanged = false;
       this.lastScrapedMode = scraped.mode;
 
       if (scraped.mode === 'detail') {
         if (scraped.mainPost) {
+          if (this.pendingNewPosts.delete(scraped.mainPost.id)) noticeChanged = true;
           const prev = this.feedPosts.get(scraped.mainPost.id);
           if (!prev || this.postChanged(prev, scraped.mainPost)) {
             this.feedPosts.set(scraped.mainPost.id, scraped.mainPost);
@@ -445,9 +453,31 @@
         }
       } else if (scraped.mode === 'feed') {
         let added = 0;
-        for (const p of scraped.posts) {
+        const posts = scraped.posts;
+        const home = Boolean(window.TO_PARSER?.isOnHomeFeed());
+        const path = (location.pathname || '/').replace(/\/+$/, '') === '/following' ? '/following' : '/for_you';
+        const changedHome = home && this.homeFeedPath !== path;
+        if (changedHome) {
+          noticeChanged = this.pendingNewPosts.size > 0;
+          this.pendingNewPosts.clear();
+          this.homeFeedPath = path;
+          this.homeFeedAnchor = null;
+        }
+        // Only classify new IDs ahead of an observed home-feed anchor.
+        // During pagination or when the anchor is absent (e.g. virtualization),
+        // default to ordinary append instead of claiming older posts are new.
+        const anchorIndex = home && this.homeFeedAnchor
+          ? posts.findIndex(p => p.id === this.homeFeedAnchor) : -1;
+        const headIds = !changedHome && previousMode === 'feed' && !this.loadingMore && anchorIndex > 0
+          ? new Set(posts.slice(0, anchorIndex).map(p => p.id)) : new Set();
+        const nextPending = new Map();
+        for (const p of posts) {
           const existing = this.feedPosts.get(p.id);
-          if (!existing) {
+          if (!existing && home && (headIds.has(p.id) || this.pendingNewPosts.has(p.id))) {
+            nextPending.set(p.id, p);
+            if (!this.pendingNewPosts.has(p.id)) noticeChanged = true;
+          } else if (!existing) {
+            if (this.pendingNewPosts.delete(p.id)) noticeChanged = true;
             this.feedPosts.set(p.id, p);
             this.feedOrder.push(p.id);
             added++;
@@ -458,6 +488,12 @@
             if (this.selectedPostId === p.id) readingChanged = true;
           }
         }
+        // A partial DOM snapshot need not contain previously queued posts.
+        for (const [id, post] of this.pendingNewPosts) {
+          if (!nextPending.has(id) && !this.feedPosts.has(id)) nextPending.set(id, post);
+        }
+        this.pendingNewPosts = nextPending;
+        if (home && !this.homeFeedAnchor && posts.length) this.homeFeedAnchor = posts[0].id;
         // Only genuinely new IDs complete an append request.
         if (this._feedRequest && added > 0) {
           this.finishFeedLoad('success', false);
@@ -478,6 +514,8 @@
           this.renderFolders();
           this.renderMailList();
           this.renderRibbon();
+        } else if (noticeChanged) {
+          this.renderNewPostsNotice();
         }
         if (readingChanged || (sideChanged && inSideFolder)) {
           this.renderReadingPane();
@@ -539,6 +577,59 @@
       this.dropdown = null;
       this.renderAll();
       this.showToast(this.bossMode ? '已切換至工作郵件檢視 (按 Esc 返回)' : '已返回郵件同步檢視');
+    }
+
+    canCheckForNewPosts() {
+      return Boolean(this.root && !document.hidden && !this.bossMode &&
+        this.activeRail === 'mail' && this.activeFolder === 'inbox' &&
+        !this.searchQuery && !this.authorFilter && !this.topicFilter &&
+        !this.loadingRepliesId && this.filterMode === 'all' && this.sortMode === 'default' &&
+        !this.loadingMore && window.TO_PARSER?.isOnHomeFeed());
+    }
+
+    canShowNewPostsNotice() {
+      return Boolean(!this.bossMode && this.activeRail === 'mail' &&
+        this.activeFolder === 'inbox' && !this.searchQuery && !this.authorFilter &&
+        !this.topicFilter && this.filterMode === 'all' && this.sortMode === 'default' &&
+        window.TO_PARSER?.isOnHomeFeed());
+    }
+
+    renderNewPostsNotice() {
+      const slot = this.root?.querySelector('#to-new-posts-notice');
+      if (!slot) return;
+      const count = this.pendingNewPosts.size;
+      setHtml(slot, count && this.canShowNewPostsNotice() ? `
+        <button type="button" class="to-new-posts-btn" data-action="show-new-posts"
+                title="將新出現的貼文加到列表上方，保留目前閱讀內容">
+          <span aria-hidden="true">↑</span> 有 ${count} 則新文章 · 點擊查看
+        </button>
+      ` : '');
+    }
+
+    showNewPosts() {
+      if (!this.canShowNewPostsNotice() || !this.pendingNewPosts.size) return;
+      const ids = [];
+      for (const [id, post] of this.pendingNewPosts) {
+        if (this.feedPosts.has(id)) continue;
+        this.feedPosts.set(id, post);
+        ids.push(id);
+      }
+      this.pendingNewPosts.clear();
+      if (ids.length) {
+        this.feedOrder = [...ids, ...this.feedOrder];
+        this.homeFeedAnchor = ids[0];
+        if (this.feedOrder.length >= 24) this._prefillDone = true;
+      }
+      // Leave selectedPostId and reading pane unchanged. Only this explicit
+      // user action moves the list back to its top.
+      this.renderFolders();
+      this.renderMailList();
+      this.renderRibbon();
+      const scroll = this.root?.querySelector('#to-list-scroll');
+      if (scroll) {
+        this._lastListScrollTop = 0;
+        scroll.scrollTop = 0;
+      }
     }
 
     canAutoLoadFeed() {
@@ -1170,6 +1261,9 @@
           this.topicFilter = null;
           this.renderMailList();
           break;
+        case 'show-new-posts':
+          this.showNewPosts();
+          break;
         case 'list-refresh':
           this.refreshFeed();
           break;
@@ -1476,6 +1570,7 @@
       const header = this.root.querySelector('#to-list-header');
       const scrollEl = this.root.querySelector('#to-list-scroll');
       if (!header || !scrollEl) return;
+      this.renderNewPostsNotice();
 
       const folderTitles = {
         inbox: '收件匣',
