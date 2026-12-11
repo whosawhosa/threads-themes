@@ -152,6 +152,9 @@
     railContacts: `<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="#1a73e8"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z" fill="#4285f4"/></svg>`
   };
 
+  const PULL_REFRESH_THRESHOLD = 120;
+  const PULL_WHEEL_IDLE = 220;
+
   class OutlookUI {
     constructor(settings) {
       this.settings = { ...settings };
@@ -200,6 +203,11 @@
 
       this._lastScrollTrigger = 0;
       this._lastListScrollTop = 0;
+      this._pullAmount = 0;
+      this._pullWheelTimer = null;
+      this._pullWheelEligible = null;
+      this._pullTouch = null;
+      this._pullRefreshing = false;
       this._feedRequest = null;
       this._feedTimer = null;
       this._prefillTimer = null;
@@ -227,6 +235,7 @@
     }
 
     unmount() {
+      this.resetPullRefresh();
       this.cancelFeedLoad();
       document.removeEventListener('keydown', this._boundKeydown, true);
       document.removeEventListener('click', this._boundDocClick, true);
@@ -284,6 +293,7 @@
                 <section class="to-list-pane" id="to-list-pane">
                   <div class="to-list-header" id="to-list-header"></div>
                   <div class="to-new-posts-notice" id="to-new-posts-notice" role="status" aria-live="polite"></div>
+                  <div class="to-pull-refresh" id="to-pull-refresh" role="status" aria-live="polite"></div>
                   <div class="to-list-scroll" id="to-list-scroll"></div>
                 </section>
               </div>
@@ -309,6 +319,12 @@
       });
 
       const listScroll = this.root.querySelector('#to-list-scroll');
+      this.resetPullRefresh();
+      listScroll.addEventListener('wheel', e => this.handlePullWheel(e, listScroll), { passive: false });
+      listScroll.addEventListener('touchstart', e => this.handlePullTouchStart(e, listScroll), { passive: true });
+      listScroll.addEventListener('touchmove', e => this.handlePullTouchMove(e, listScroll), { passive: false });
+      listScroll.addEventListener('touchend', e => this.handlePullTouchEnd(e, listScroll), { passive: true });
+      listScroll.addEventListener('touchcancel', () => this.resetPullRefresh(), { passive: true });
       listScroll.addEventListener('scroll', () => {
         const top = listScroll.scrollTop;
         const movingDown = top > this._lastListScrollTop;
@@ -573,10 +589,105 @@
 
     toggleBossMode(forceValue) {
       this.bossMode = typeof forceValue === 'boolean' ? forceValue : !this.bossMode;
-      if (this.bossMode) this.cancelFeedLoad();
+      if (this.bossMode) {
+        this.resetPullRefresh();
+        this.cancelFeedLoad();
+      }
       this.dropdown = null;
       this.renderAll();
       this.showToast(this.bossMode ? '已切換至工作郵件檢視 (按 Esc 返回)' : '已返回郵件同步檢視');
+    }
+
+    canPullRefresh(scroll) {
+      return Boolean(this.root && scroll && scroll.scrollTop <= 1 &&
+        !document.hidden && !this._pullRefreshing && !this.lightbox &&
+        !this.helpOpen && !this.dropdown && !this.loadingRepliesId &&
+        this.canShowNewPostsNotice());
+    }
+
+    renderPullRefresh() {
+      const slot = this.root?.querySelector('#to-pull-refresh');
+      if (!slot) return;
+      const label = this._pullRefreshing ? '正在重新整理最新貼文…' :
+        this._pullAmount >= PULL_REFRESH_THRESHOLD ? '放開即可重新整理' :
+        this._pullAmount > 0 ? '↓ 繼續下拉以重新整理' : '';
+      if (slot.textContent !== label) slot.textContent = label;
+    }
+
+    resetPullRefresh() {
+      clearTimeout(this._pullWheelTimer);
+      this._pullWheelTimer = null;
+      this._pullWheelEligible = null;
+      this._pullTouch = null;
+      this._pullAmount = 0;
+      this.renderPullRefresh();
+    }
+
+    finishPullRefresh(scroll) {
+      const ready = this._pullAmount >= PULL_REFRESH_THRESHOLD && this.canPullRefresh(scroll);
+      this.resetPullRefresh();
+      if (!ready) return;
+      this._pullRefreshing = true;
+      this.renderPullRefresh();
+      this.refreshFeed();
+    }
+
+    handlePullWheel(event, scroll) {
+      if (!event.isTrusted || event.ctrlKey || event.metaKey || !event.deltaY ||
+          Math.abs(event.deltaX || 0) > Math.abs(event.deltaY)) return;
+      // A new wheel gesture must begin at the top; momentum from scrolling
+      // back through the list must not accidentally reload the page.
+      if (this._pullWheelEligible === null) {
+        this._pullWheelEligible = event.deltaY < 0 && this.canPullRefresh(scroll);
+      }
+      clearTimeout(this._pullWheelTimer);
+      if (this._pullWheelEligible && event.deltaY < 0 && this.canPullRefresh(scroll)) {
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, scroll.clientHeight) : 1;
+        this._pullAmount = Math.min(PULL_REFRESH_THRESHOLD, this._pullAmount + Math.min(80, -event.deltaY * unit));
+        if (event.cancelable) event.preventDefault();
+      } else {
+        this._pullWheelEligible = false;
+        this._pullAmount = 0;
+      }
+      this.renderPullRefresh();
+      // Wheel/trackpad have no release event: end the gesture after a short idle.
+      this._pullWheelTimer = setTimeout(() => this.finishPullRefresh(scroll), PULL_WHEEL_IDLE);
+    }
+
+    handlePullTouchStart(event, scroll) {
+      if (!event.isTrusted) return;
+      this.resetPullRefresh();
+      if (event.touches.length !== 1 || !this.canPullRefresh(scroll)) return;
+      const touch = event.touches[0];
+      this._pullTouch = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
+    }
+
+    handlePullTouchMove(event, scroll) {
+      if (!event.isTrusted || !this._pullTouch) return;
+      const start = this._pullTouch;
+      const touch = event.touches[0];
+      if (event.touches.length !== 1 || !touch || touch.identifier !== start.id || !this.canPullRefresh(scroll)) {
+        this.resetPullRefresh();
+        return;
+      }
+      const dy = touch.clientY - start.y;
+      const dx = touch.clientX - start.x;
+      if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) {
+        this.resetPullRefresh();
+        return;
+      }
+      this._pullAmount = Math.min(PULL_REFRESH_THRESHOLD, dy);
+      if (event.cancelable) event.preventDefault();
+      this.renderPullRefresh();
+    }
+
+    handlePullTouchEnd(event, scroll) {
+      if (!event.isTrusted || !this._pullTouch) return;
+      if (event.touches.length) {
+        this.resetPullRefresh();
+        return;
+      }
+      this.finishPullRefresh(scroll);
     }
 
     canCheckForNewPosts() {
@@ -796,7 +907,7 @@
       return `
         <div class="to-gm-toolbar">
           <button class="to-gm-iconbtn small to-gm-selectall" data-action="mark-read-toggle" title="選取">${GM.checkbox}${GM.caretDown}</button>
-          <button class="to-gm-iconbtn" data-action="list-refresh" title="重新整理最新貼文（重載頁面）">${GM.refresh}</button>
+          <button class="to-gm-iconbtn" data-action="list-refresh" title="重新整理最新貼文（列表頂端下拉亦可）">${GM.refresh}</button>
           <button class="to-gm-iconbtn ${this.sortMode !== 'default' || this.filterMode !== 'all' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="更多">${GM.moreVert}</button>
           ${showCrumb ? `<span class="to-gm-crumb">${escapeHtml(titleText)}</span>` : ''}
           ${hasFilter ? `<button class="to-gm-clear" data-action="clear-author-filter">顯示全部</button>` : ''}
@@ -1446,7 +1557,7 @@
           <button class="to-ribbon-btn" data-action="mark-read-toggle">${ICONS.markRead}<span>${hasSel ? '已讀取/未讀取' : '全部標記為已讀取'}</span></button>
           <button class="to-ribbon-btn ${isFlagged ? 'active' : ''}" data-action="flag-selected" data-post-id="${escapeHtml(sel?.id || '')}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="標記旗標">${isFlagged ? ICONS.flagFilled : ICONS.flag}</button>
           <div class="to-ribbon-sep"></div>
-          <button class="to-ribbon-btn" data-action="list-refresh" title="重新整理最新貼文（重載頁面）">${ICONS.refresh}<span>同步</span></button>
+          <button class="to-ribbon-btn" data-action="list-refresh" title="重新整理最新貼文（列表頂端下拉亦可）">${ICONS.refresh}<span>同步</span></button>
         </div>
         <button class="to-copilot-orb ${this.bossMode ? 'boss-active' : ''}" data-action="boss-toggle" title="Copilot / 老闆鍵 (Esc)">
           ${ICONS.copilot}
@@ -1571,6 +1682,7 @@
       const scrollEl = this.root.querySelector('#to-list-scroll');
       if (!header || !scrollEl) return;
       this.renderNewPostsNotice();
+      if (!this._pullRefreshing && !this.canPullRefresh(scrollEl) && this._pullAmount) this.resetPullRefresh();
 
       const folderTitles = {
         inbox: '收件匣',
@@ -1595,7 +1707,7 @@
           ${this.authorFilter || this.topicFilter ? `<button class="to-outline-btn" data-action="clear-author-filter" style="height:22px;font-size:11px">全部</button>` : ''}
         </div>
         <div class="to-list-actions">
-          <button class="to-icon-btn" data-action="list-refresh" title="重新整理最新貼文（重載頁面）">${ICONS.refresh}</button>
+          <button class="to-icon-btn" data-action="list-refresh" title="重新整理最新貼文（列表頂端下拉亦可）">${ICONS.refresh}</button>
           <button class="to-icon-btn ${this.filterMode !== 'all' ? 'active' : ''}" data-action="list-filter" data-has-dropdown="1" title="篩選郵件">${ICONS.filter}</button>
           <button class="to-icon-btn ${this.sortMode !== 'default' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="排序方式">${ICONS.sort}</button>
         </div>

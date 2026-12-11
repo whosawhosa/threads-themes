@@ -17,7 +17,7 @@ function harness(run) {
   const clearTimeout = id => timers.delete(id);
   run({ window, document, location, setTimeout, clearTimeout });
   const ui = new window.TO_OUTLOOK_UI({ theme: 'outlook' });
-  const scroll = { scrollTop: 360 };
+  const scroll = { scrollTop: 360, clientHeight: 600 };
   ui.root = { querySelector: selector => selector === '#to-list-scroll' ? scroll : null };
   for (const method of ['renderMailList','renderFolders','renderRibbon','renderReadingPane','renderNewPostsNotice']) ui[method] = () => {};
   const feed = (...ids) => ui.ingestScrapedData({ mode: 'feed', posts: ids.map(id => ({ id, images: [], videos: [], linkCards: [], likeCount: '0' })) });
@@ -113,6 +113,38 @@ const cases = [
     h.ui.ingestScrapedData({ mode:'detail', mainPost:{id:'new',images:[],videos:[],linkCards:[]}, replies:[] });
     eq(h.ui.pendingNewPosts.size,0);
     eq(h.ui.feedOrder.join(','),'new,a');
+  }],
+  ['top pull wheel refreshes only after threshold and release', (h,eq) => {
+    h.scroll.scrollTop=0;
+    const wheel = deltaY => h.ui.handlePullWheel({ isTrusted:true, deltaY, deltaMode:0 },h.scroll);
+    wheel(-40); wheel(-40); eq(h.reloads(),0);
+    h.tick(220); eq(h.reloads(),0);
+    wheel(-65); wheel(-65); eq(h.reloads(),0);
+    h.tick(220); eq(h.reloads(),1);
+    wheel(-65); wheel(-65); h.tick(220); eq(h.reloads(),1);
+  }],
+  ['wheel momentum from below top and downward scroll never reload', (h,eq) => {
+    const wheel = deltaY => h.ui.handlePullWheel({ isTrusted:true, deltaY, deltaMode:0 },h.scroll);
+    wheel(-80); h.scroll.scrollTop=0; wheel(-80); wheel(-80);
+    h.tick(220); eq(h.reloads(),0);
+    wheel(80); wheel(80); h.tick(220); eq(h.reloads(),0);
+  }],
+  ['touch pull refreshes only on release', (h,eq) => {
+    h.scroll.scrollTop=0;
+    const touch=y=>({identifier:1,clientX:10,clientY:y});
+    h.ui.handlePullTouchStart({isTrusted:true,touches:[touch(10)]},h.scroll);
+    h.ui.handlePullTouchMove({isTrusted:true,touches:[touch(150)]},h.scroll);
+    eq(h.reloads(),0);
+    h.ui.handlePullTouchEnd({isTrusted:true,touches:[]},h.scroll);
+    eq(h.reloads(),1);
+  }],
+  ['pull cannot refresh when filtered, hidden, or after gesture cancellation', (h,eq) => {
+    h.scroll.scrollTop=0;
+    const wheel=()=>h.ui.handlePullWheel({isTrusted:true,deltaY:-80},h.scroll);
+    h.ui.searchQuery='example'; wheel(); wheel(); h.tick(220); eq(h.reloads(),0);
+    h.ui.searchQuery=''; h.document.hidden=true; wheel(); wheel(); h.tick(220); eq(h.reloads(),0);
+    h.document.hidden=false; wheel(); wheel(); h.ui.resetPullRefresh();
+    eq(h.timers.size,0); eq(h.reloads(),0);
   }]
 ];
 for (const [name, check] of cases) test(name, () => check(harness(context => runInNewContext(source, context)), assert.equal));

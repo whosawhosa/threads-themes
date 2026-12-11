@@ -657,9 +657,25 @@ html.to-outlook-active::before {
   outline-offset: -2px;
 }
 
+.to-pull-refresh {
+  position: relative;
+  flex-shrink: 0;
+  text-align: center;
+  padding: 8px 12px;
+  color: var(--to-accent);
+  background: var(--to-bg-selected);
+  border-bottom: 1px solid var(--to-border);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.to-pull-refresh:empty {
+  display: none;
+}
 .to-list-scroll {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   min-height: 0;
 }
 
