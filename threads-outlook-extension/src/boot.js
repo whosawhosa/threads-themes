@@ -4,6 +4,10 @@
 (() => {
   'use strict';
 
+  // Explicit native-player link affects only this document, not settings.
+  if (typeof location !== 'undefined' && location.hash === '#to-native-video' &&
+      /^\/@[^/]+\/post\/[A-Za-z0-9_-]+\/?$/.test(location.pathname)) return;
+
   const BOOT_KEY = 'to-outlook-boot';
   const root = document.documentElement;
 

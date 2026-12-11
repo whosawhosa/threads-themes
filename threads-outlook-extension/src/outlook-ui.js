@@ -1,7 +1,17 @@
 (() => {
   'use strict';
 
-  const { httpUrl, mediaUrl } = window.TO_SECURITY;
+  const { httpUrl, mediaUrl, nativeVideoUrl } = window.TO_SECURITY;
+
+  function mediaSignature(post) {
+    if (!post) return '';
+    return JSON.stringify([
+      (post.images || []).map(i => [i.src, i.alt]),
+      (post.videos || []).map(v => [v.src, v.poster]),
+      (post.linkCards || []).map(c => [c.url, c.thumb]),
+      post.quotedPost ? [post.quotedPost.id, mediaSignature(post.quotedPost)] : null
+    ]);
+  }
 
   function escapeHtml(str) {
     return String(str || '')
@@ -344,6 +354,17 @@
         }
       }, { passive: true });
 
+      // Media errors do not bubble; capture them at the shared root.
+      this.root.addEventListener('error', e => {
+        if (!e.target?.matches?.('video.to-inline-video')) return;
+        const note = e.target.closest('.to-video-item')?.querySelector('.to-video-error');
+        if (note) note.hidden = false;
+      }, true);
+      this.root.addEventListener('loadedmetadata', e => {
+        if (!e.target?.matches?.('video.to-inline-video')) return;
+        const note = e.target.closest('.to-video-item')?.querySelector('.to-video-error');
+        if (note) note.hidden = true;
+      }, true);
       this.root.addEventListener('click', (e) => {
         if (!e.isTrusted) return;
         const target = e.target.closest('[data-action]');
@@ -364,6 +385,10 @@
       if (!e.isTrusted || !this.root || e.defaultPrevented || e.isComposing ||
           e.ctrlKey || e.metaKey || e.altKey) return;
       const active = document.activeElement;
+      if (document.fullscreenElement ||
+          active?.closest?.('video,audio') ||
+          e.target?.closest?.('video,audio') ||
+          e.composedPath?.().some(node => node?.matches?.('video,audio'))) return;
       const inInput = Boolean(active?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),button,a[href]'));
 
       if (e.key === 'Escape') {
@@ -466,6 +491,7 @@
                 p.expandRepliesLabel !== r.expandRepliesLabel ||
                 p.likeCount !== r.likeCount ||
                 p.isLiked !== r.isLiked ||
+                mediaSignature(p) !== mediaSignature(r) ||
                 (p.linkCards?.length || 0) !== (r.linkCards?.length || 0)
               );
             });
@@ -546,7 +572,7 @@
           this.renderNewPostsNotice();
         }
         if (readingChanged || (sideChanged && inSideFolder)) {
-          this.renderReadingPane();
+          this.renderReadingPane({ background: true });
         }
         if (scraped.mode === 'feed') this.scheduleInitialPrefill();
       }
@@ -596,8 +622,7 @@
         a.repostCount !== b.repostCount ||
         a.isLiked !== b.isLiked ||
         a.bodyText !== b.bodyText ||
-        a.images.length !== b.images.length ||
-        a.videos.length !== b.videos.length ||
+        mediaSignature(a) !== mediaSignature(b) ||
         (a.linkCards?.length || 0) !== (b.linkCards?.length || 0)
       );
     }
@@ -2075,9 +2100,19 @@
       }
     }
 
-    renderReadingPane() {
+    hasEngagedVideo(pane) {
+      if (!pane || this.bossMode || this.isSideFolder() ||
+          !['mail', 'todo'].includes(this.activeRail) ||
+          this._lastRenderedReadingId !== this.selectedPostId) return false;
+      return Array.from(pane.querySelectorAll('video.to-inline-video')).some(video =>
+        !video.error && (!video.paused || video.seeking || (!video.ended && video.currentTime > 0)));
+    }
+
+    renderReadingPane({ background = false } = {}) {
       const pane = this.root?.querySelector('#to-reading-pane');
       if (!pane) return;
+      // Avoid destroying a player while watching or paused midway.
+      if (background && this.hasEngagedVideo(pane)) return;
       this.rememberCurrentReadingPosition(pane);
       if (this.bossMode || this.isSideFolder() || ['calendar','compose'].includes(this.activeRail) ||
           !this.getSelectedPost()) this._lastRenderedReadingId = null;
@@ -2268,16 +2303,14 @@
       const isLoadingReplies = this.loadingRepliesId === post.id;
 
       const replySig = isRepliesOpen
-        ? replies.map((r) => `${r.id}:${r.replyDepth}:${r.likeCount}:${r.isLiked}:${r.hasExpandReplies}:${r.linkCards?.length || 0}`).join('|')
+        ? replies.map((r) => JSON.stringify([r.id,r.replyDepth,r.likeCount,r.isLiked,r.hasExpandReplies,mediaSignature(r)])).join('|')
         : '';
       const readingFp = [
         post.id,
         subject,
         recipient,
         post.bodyText,
-        post.images.map((i) => i.src).join(','),
-        post.videos.map((v) => v.src).join(','),
-        (post.linkCards || []).map((c) => c.url).join(','),
+        mediaSignature(post),
         post.likeCount,
         post.replyCount,
         post.repostCount,
@@ -2447,18 +2480,27 @@
         </div>
       `).join('');
 
-      const vidHtml = (post.videos || []).map((v, idx) => `
-        <div class="to-media-item ${blurClass}"
-             ${!isRevealed ? `data-action="toggle-reveal-media" data-post-id="${escapeHtml(revealId)}"` : ''}>
-          ${isRevealed && mediaUrl(v.src, location.origin)
-            ? `<video src="${escapeHtml(mediaUrl(v.src, location.origin))}" ${mediaUrl(v.poster, location.origin) ? `poster="${escapeHtml(mediaUrl(v.poster, location.origin))}"` : ''} controls muted playsinline preload="none"></video>`
-            : showImages && mediaUrl(v.poster, location.origin)
-              ? `<img src="${escapeHtml(mediaUrl(v.poster, location.origin))}" alt="影片縮圖" loading="lazy" referrerpolicy="no-referrer" />`
-              : placeholder
-          }
-          ${!isRevealed ? `<div class="to-media-badge"><span>影片附件 #${idx + 1}（預設靜音）</span></div>` : ''}
-        </div>
-      `).join('');
+      const vidHtml = (post.videos || []).map((v, idx) => {
+        const src = mediaUrl(v.src, location.origin);
+        const poster = mediaUrl(v.poster, location.origin);
+        const original = nativeVideoUrl(post.url || post.postHref, location.origin) ||
+          nativeVideoUrl(this.feedPosts.get(revealId)?.url, location.origin);
+        return `
+          <div class="to-media-item to-video-item ${blurClass}"
+               ${!isRevealed ? `data-action="toggle-reveal-media" data-post-id="${escapeHtml(revealId)}"` : ''}>
+            ${isRevealed && src
+              ? `<video class="to-inline-video" src="${escapeHtml(src)}" ${poster ? `poster="${escapeHtml(poster)}"` : ''} controls muted playsinline preload="metadata"></video>`
+              : showImages && poster
+                ? `<img src="${escapeHtml(poster)}" alt="影片縮圖" loading="lazy" referrerpolicy="no-referrer" />`
+                : placeholder}
+            ${!isRevealed ? `<div class="to-media-badge"><span>影片附件 #${idx + 1}（點擊顯示）</span></div>` :
+              `<div class="to-video-tools">
+                <span class="to-video-error" role="status" ${src ? 'hidden' : ''}>此影片可能需要 Threads 原生播放器。</span>
+                ${original ? `<a href="${escapeHtml(original)}" target="_blank" rel="noopener noreferrer">使用原站播放器 ↗</a>` : ''}
+              </div>`}
+          </div>
+        `;
+      }).join('');
 
       return `<div class="to-media-grid">${imgHtml}${vidHtml}</div>`;
     }

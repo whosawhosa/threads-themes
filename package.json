@@ -12,7 +12,7 @@
     "node": ">=22.2"
   },
   "scripts": {
-    "check": "node scripts/check.mjs && node --test scripts/security.test.mjs scripts/feed.test.mjs",
+    "check": "node scripts/check.mjs && node --test scripts/security.test.mjs scripts/feed.test.mjs scripts/video.test.mjs",
     "build": "node scripts/build.mjs",
     "sync-version": "node scripts/sync-version.mjs",
     "version": "node scripts/sync-version.mjs && git add threads-outlook-extension/manifest.json",

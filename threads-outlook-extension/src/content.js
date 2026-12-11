@@ -1,6 +1,10 @@
 (() => {
   'use strict';
 
+  // Explicit native-player link affects only this document, not settings.
+  if (typeof location !== 'undefined' && location.hash === '#to-native-video' &&
+      /^\/@[^/]+\/post\/[A-Za-z0-9_-]+\/?$/.test(location.pathname)) return;
+
   const DEFAULT_SETTINGS = {
     enabled: true,
     blurMedia: true,
@@ -184,7 +188,9 @@
       let relevant = false;
       for (const m of mutations) {
         if (m.target?.closest?.('#to-outlook-root')) continue;
-        if (m.addedNodes.length === 0 && m.removedNodes.length === 0) continue;
+        if (m.type === 'attributes') {
+          if (!m.target?.matches?.('video,source')) continue;
+        } else if (m.addedNodes.length === 0 && m.removedNodes.length === 0) continue;
         relevant = true;
         break;
       }
@@ -193,9 +199,15 @@
 
     observer.observe(document.body, {
       childList: true,
-      subtree: true
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['src', 'poster']
     });
   }
+
+  document.addEventListener('loadedmetadata', event => {
+    if (event.target?.matches?.('video') && !event.target.closest('#to-outlook-root')) scheduleScrape(100);
+  }, true);
 
   function stopObserver() {
     if (observer) {

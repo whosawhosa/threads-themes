@@ -51,5 +51,14 @@
     return '';
   }
 
-  window.TO_SECURITY = Object.freeze({ httpUrl, externalUrl, threadsUrl, postUrl, mediaUrl });
+  function nativeVideoUrl(value, origin) {
+    const href = postUrl(value, origin);
+    if (!href) return '';
+    const url = new URL(href);
+    url.search = '';
+    url.hash = 'to-native-video';
+    return url.href;
+  }
+
+  window.TO_SECURITY = Object.freeze({ httpUrl, externalUrl, threadsUrl, postUrl, mediaUrl, nativeVideoUrl });
 })();

@@ -1277,6 +1277,29 @@ html.to-outlook-active::before {
   max-height: 360px;
   background: #000;
 }
+.to-media-item.to-video-item {
+  max-width: min(100%, 520px);
+  max-height: none;
+  cursor: default;
+}
+.to-video-item.blurred { cursor: pointer; }
+.to-video-item video {
+  width: 100%;
+  min-width: min(260px, 100%);
+  max-height: min(65vh, 480px);
+  object-fit: contain;
+}
+.to-video-tools {
+  padding: 7px 10px;
+  color: var(--to-text-secondary);
+  background: var(--to-bg-card);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.to-video-tools a { color: var(--to-accent); }
+.to-video-error[hidden] { display: none !important; }
 
 /* Quoted post styled as Outlook forwarded message block */
 .to-quoted-card {

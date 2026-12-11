@@ -150,6 +150,15 @@
     return minArea > 0 && overlapArea / minArea > 0.65;
   }
 
+  function readVideoSource(video, origin) {
+    // Prefer a validated direct file over a possibly element-bound MediaSource URL.
+    if (video.srcObject) return '';
+    const candidates = [video.currentSrc, video.src,
+      ...Array.from(video.querySelectorAll('source')).map(source => source.src)]
+      .map(value => mediaUrl(value, origin)).filter(Boolean);
+    return candidates.find(value => /^https?:\/\//i.test(value)) || candidates[0] || '';
+  }
+
   function extractMedia(container, authorAvatarSrc) {
     const videos = [];
     const images = [];
@@ -161,7 +170,7 @@
       .filter((v) => isOwnedBy(v, container));
 
     for (const v of videoEls) {
-      const src = mediaUrl(v.currentSrc || v.src || v.querySelector('source')?.src, location.origin);
+      const src = readVideoSource(v, location.origin);
       const vRect = v.getBoundingClientRect();
       if (vRect.width > 20 && vRect.height > 20) videoRects.push(vRect);
 
@@ -176,9 +185,8 @@
         });
       }
       poster = mediaUrl(poster, location.origin);
-      if (src || poster) {
-        videos.push({ src, poster });
-      }
+      // Keep even posterless and stream-only video attachments.
+      videos.push({ src, poster });
     }
 
     const imgEls = Array.from(container.querySelectorAll('img'))
@@ -1015,6 +1023,7 @@
 
   window.TO_PARSER = {
     scrapePage,
+    readVideoSource,
     triggerAction,
     triggerExpandSubReplies,
     loadMoreReplies,
