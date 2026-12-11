@@ -945,6 +945,25 @@
 
   function triggerFeedScrollLoad() {
     const step = Math.max(window.innerHeight * 1.4, 900);
+    // Native feed may scroll in a nested container rather than the document.
+    if (isOnHomeFeed()) {
+      const posts = getTopLevelContainers().filter(container =>
+        Array.from(container.querySelectorAll('a[href]')).some(a =>
+          isOwnedBy(a, container) && a.querySelector('time') &&
+          postUrl(a.getAttribute('href'), location.origin)));
+      const last = posts.at(-1);
+      if (last) {
+        last.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'auto' });
+        for (let parent = last.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+          if (parent === document.scrollingElement) break;
+          if (parent.scrollHeight > parent.clientHeight + 8 &&
+              /^(auto|scroll)$/.test(getComputedStyle(parent).overflowY)) {
+            parent.scrollBy({ top: step, behavior: 'auto' });
+            return;
+          }
+        }
+      }
+    }
     window.scrollBy({ top: step, behavior: 'auto' });
   }
 

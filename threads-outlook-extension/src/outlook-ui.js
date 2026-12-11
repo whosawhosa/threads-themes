@@ -195,6 +195,13 @@
       this.dropdown = null;
 
       this._lastScrollTrigger = 0;
+      this._lastListScrollTop = 0;
+      this._feedRequest = null;
+      this._feedTimer = null;
+      this._prefillTimer = null;
+      this._prefillAttempts = 0;
+      this._prefillDone = false;
+      this.feedLoadResult = 'idle';
       this._lastReadingFp = '';
       this._lastListFp = '';
       this._boundKeydown = this.handleKeydown.bind(this);
@@ -216,6 +223,7 @@
     }
 
     unmount() {
+      this.cancelFeedLoad();
       document.removeEventListener('keydown', this._boundKeydown, true);
       document.removeEventListener('click', this._boundDocClick, true);
       if (this.root) {
@@ -245,7 +253,7 @@
           <div class="to-menubar-center">
             <div class="to-search-wrap">
               ${ICONS.search}
-              <input class="to-search-input" type="text" placeholder="搜尋郵件、寄件者或主題..." />
+              <input class="to-search-input" type="text" placeholder="搜尋已載入的貼文、作者或主題…" />
               <button class="to-search-clear" data-action="clear-search" style="display:none" title="清除搜尋">✕</button>
               <button class="to-gm-search-tune to-gm-only" data-action="list-filter" data-has-dropdown="1" title="顯示搜尋選項">${GM.tune}</button>
             </div>
@@ -297,14 +305,18 @@
 
       const listScroll = this.root.querySelector('#to-list-scroll');
       listScroll.addEventListener('scroll', () => {
-        if (this.bossMode || this.activeRail !== 'mail') return;
-        const nearBottom = listScroll.scrollTop + listScroll.clientHeight >= listScroll.scrollHeight - 260;
+        const top = listScroll.scrollTop;
+        const movingDown = top > this._lastListScrollTop;
+        this._lastListScrollTop = top;
+        if (!movingDown || !this.canAutoLoadFeed()) return;
+        const remaining = listScroll.scrollHeight - top - listScroll.clientHeight;
         const now = Date.now();
-        if (nearBottom && now - this._lastScrollTrigger > 1600) {
+        if (remaining <= Math.max(480, listScroll.clientHeight * 0.8) &&
+            now - this._lastScrollTrigger >= 1600) {
           this._lastScrollTrigger = now;
-          this.requestMoreFeedPosts();
+          this.requestMoreFeedPosts({ automatic: true });
         }
-      });
+      }, { passive: true });
 
       this.root.addEventListener('click', (e) => {
         if (!e.isTrusted) return;
@@ -432,11 +444,13 @@
           }
         }
       } else if (scraped.mode === 'feed') {
+        let added = 0;
         for (const p of scraped.posts) {
           const existing = this.feedPosts.get(p.id);
           if (!existing) {
             this.feedPosts.set(p.id, p);
             this.feedOrder.push(p.id);
+            added++;
             listChanged = true;
           } else if (this.postChanged(existing, p)) {
             this.feedPosts.set(p.id, p);
@@ -444,9 +458,16 @@
             if (this.selectedPostId === p.id) readingChanged = true;
           }
         }
-        if (this.loadingMore && listChanged) {
-          this.loadingMore = false;
+        // Only genuinely new IDs complete an append request.
+        if (this._feedRequest && added > 0) {
+          this.finishFeedLoad('success', false);
+          listChanged = true;
+        } else if (this.loadingMore && !this._feedRequest && window.TO_PARSER?.isOnHomeFeed()) {
+          this.cancelFeedLoad();
+          this.feedLoadResult = 'idle';
+          listChanged = true;
         }
+        if (this.feedOrder.length >= 24) this._prefillDone = true;
       }
 
       const sideChanged = this.ingestSidebar(scraped.sidebar);
@@ -461,6 +482,7 @@
         if (readingChanged || (sideChanged && inSideFolder)) {
           this.renderReadingPane();
         }
+        if (scraped.mode === 'feed') this.scheduleInitialPrefill();
       }
     }
 
@@ -513,29 +535,97 @@
 
     toggleBossMode(forceValue) {
       this.bossMode = typeof forceValue === 'boolean' ? forceValue : !this.bossMode;
+      if (this.bossMode) this.cancelFeedLoad();
       this.dropdown = null;
       this.renderAll();
       this.showToast(this.bossMode ? '已切換至工作郵件檢視 (按 Esc 返回)' : '已返回郵件同步檢視');
     }
 
-    requestMoreFeedPosts() {
-      if (window.TO_PARSER && !window.TO_PARSER.isOnHomeFeed()) {
+    canAutoLoadFeed() {
+      return Boolean(this.root && !document.hidden && !this.bossMode &&
+        this.activeRail === 'mail' && this.activeFolder === 'inbox' &&
+        !this.searchQuery && !this.authorFilter && !this.topicFilter &&
+        !this.loadingRepliesId && this.filterMode === 'all' && this.sortMode === 'default' &&
+        !this.loadingMore && this.feedLoadResult !== 'stalled' &&
+        window.TO_PARSER?.isOnHomeFeed());
+    }
+
+    scheduleInitialPrefill() {
+      if (this._prefillDone || this._prefillAttempts >= 3 ||
+          !this.feedOrder.length || this.feedOrder.length >= 24 ||
+          !this.canAutoLoadFeed() || this._prefillTimer !== null) return;
+      this._prefillTimer = setTimeout(() => {
+        this._prefillTimer = null;
+        if (!this.canAutoLoadFeed() || this.feedOrder.length >= 24) return;
+        this._prefillAttempts++;
+        this.requestMoreFeedPosts({ automatic: true });
+      }, 350);
+    }
+
+    cancelFeedLoad() {
+      clearTimeout(this._feedTimer);
+      clearTimeout(this._prefillTimer);
+      this._feedTimer = null;
+      this._prefillTimer = null;
+      this._feedRequest = null;
+      this.loadingMore = false;
+    }
+
+    finishFeedLoad(result, render = true) {
+      this.cancelFeedLoad();
+      this.feedLoadResult = result;
+      if (result === 'stalled') this._prefillDone = true;
+      if (render && this.root) this.renderMailList();
+    }
+
+    requestMoreFeedPosts({ automatic = false } = {}) {
+      if (!this.root || this.bossMode || document.hidden || this.loadingMore) return;
+      if (automatic && !this.canAutoLoadFeed()) return;
+      if (!window.TO_PARSER?.isOnHomeFeed()) {
+        if (!automatic) this.goHomeFeed();
+        return;
+      }
+      clearTimeout(this._prefillTimer);
+      this._prefillTimer = null;
+      this._feedRequest = { retries: 0 };
+      this.loadingMore = true;
+      this.feedLoadResult = 'idle';
+      this.renderMailList();
+
+      const request = this._feedRequest;
+      const attempt = () => {
+        if (this._feedRequest !== request) return;
+        if (!this.root || document.hidden || this.bossMode ||
+            this.activeRail !== 'mail' || !window.TO_PARSER?.isOnHomeFeed() ||
+            (automatic && (this.searchQuery || this.authorFilter || this.topicFilter ||
+              this.activeFolder !== 'inbox' || this.filterMode !== 'all' || this.sortMode !== 'default'))) {
+          this.finishFeedLoad('idle');
+          return;
+        }
+        window.TO_PARSER.triggerFeedScrollLoad();
+        window.TO_CONTENT?.forceRescrape();
+        this._feedTimer = setTimeout(() => {
+          if (this._feedRequest !== request) return;
+          if (request.retries++ < 1) attempt();
+          else this.finishFeedLoad('stalled');
+        }, 3500);
+      };
+      attempt();
+    }
+
+    refreshFeed() {
+      if (!this.root || this.bossMode) return;
+      this.cancelFeedLoad();
+      if (!window.TO_PARSER?.isOnHomeFeed()) {
         this.goHomeFeed();
         return;
       }
-      if (this.loadingMore) return;
-      this.loadingMore = true;
-      this.renderMailList();
-      window.TO_PARSER?.triggerFeedScrollLoad();
-      setTimeout(() => {
-        if (this.loadingMore) {
-          this.loadingMore = false;
-          if (this.root) this.renderMailList();
-        }
-      }, 3200);
+      location.reload();
     }
 
     goHomeFeed() {
+      this.cancelFeedLoad();
+      this.feedLoadResult = 'idle';
       this.bossMode = false;
       this.navigatedDetailFromFeed = false;
       this.loadingRepliesId = null;
@@ -550,11 +640,14 @@
         this.showToast('正在切回「為你推薦」載入完整郵件…');
         setTimeout(() => window.TO_CONTENT?.forceRescrape(), 450);
         setTimeout(() => window.TO_CONTENT?.forceRescrape(), 1300);
-        setTimeout(() => {
+        this._feedTimer = setTimeout(() => {
+          this._feedTimer = null;
+          if (this._feedRequest) return;
           this.loadingMore = false;
+          this.feedLoadResult = window.TO_PARSER?.isOnHomeFeed() ? 'idle' : 'stalled';
           window.TO_CONTENT?.forceRescrape();
           if (this.root) this.renderMailList();
-        }, 2600);
+        }, 3000);
       } else {
         this.loadingMore = false;
         this.renderMailList();
@@ -612,14 +705,14 @@
       return `
         <div class="to-gm-toolbar">
           <button class="to-gm-iconbtn small to-gm-selectall" data-action="mark-read-toggle" title="選取">${GM.checkbox}${GM.caretDown}</button>
-          <button class="to-gm-iconbtn" data-action="list-refresh" title="重新整理">${GM.refresh}</button>
+          <button class="to-gm-iconbtn" data-action="list-refresh" title="重新整理最新貼文（重載頁面）">${GM.refresh}</button>
           <button class="to-gm-iconbtn ${this.sortMode !== 'default' || this.filterMode !== 'all' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="更多">${GM.moreVert}</button>
           ${showCrumb ? `<span class="to-gm-crumb">${escapeHtml(titleText)}</span>` : ''}
           ${hasFilter ? `<button class="to-gm-clear" data-action="clear-author-filter">顯示全部</button>` : ''}
           <div class="to-gm-spacer"></div>
-          <span class="to-gm-range">${visibleCount ? `第 1-${visibleCount} 封，共 ${visibleCount} 封` : ''}</span>
+          <span class="to-gm-range">已載入 ${visibleCount} 則</span>
           <button class="to-gm-iconbtn" disabled title="較新">${GM.chevLeft}</button>
-          <button class="to-gm-iconbtn" data-action="load-more" title="較舊">${GM.chevRight}</button>
+          <button class="to-gm-iconbtn" data-action="load-more" title="載入更多貼文" ${this.loadingMore || this.bossMode ? 'disabled' : ''}>${GM.chevRight}</button>
         </div>
         ${tabs}
       `;
@@ -720,6 +813,12 @@
       const idx = list.findIndex((p) => p.id === curId);
       const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
       this.selectPost(list[nextIdx].id);
+      const row = Array.from(this.root?.querySelectorAll('[data-action="select-mail"]') || [])
+        .find(el => el.dataset.postId === list[nextIdx].id);
+      row?.scrollIntoView({ block: 'nearest' });
+      if (delta > 0 && nextIdx >= list.length - 2 && this.canAutoLoadFeed()) {
+        this.requestMoreFeedPosts({ automatic: true });
+      }
     }
 
     selectPost(postId) {
@@ -1072,8 +1171,7 @@
           this.renderMailList();
           break;
         case 'list-refresh':
-          this.requestMoreFeedPosts();
-          window.TO_CONTENT?.forceRescrape();
+          this.refreshFeed();
           break;
         case 'list-filter':
           this.openDropdown(el, [
@@ -1178,7 +1276,7 @@
       this._lastListFp = '';
       const searchInput = this.root.querySelector('.to-search-input');
       if (searchInput) {
-        searchInput.placeholder = this.isGmail() ? '搜尋郵件' : '搜尋郵件、寄件者或主題...';
+        searchInput.placeholder = '搜尋已載入的貼文、作者或主題…';
       }
       const avatar = this.root.querySelector('#to-gm-avatar');
       if (avatar) {
@@ -1254,7 +1352,7 @@
           <button class="to-ribbon-btn" data-action="mark-read-toggle">${ICONS.markRead}<span>${hasSel ? '已讀取/未讀取' : '全部標記為已讀取'}</span></button>
           <button class="to-ribbon-btn ${isFlagged ? 'active' : ''}" data-action="flag-selected" data-post-id="${escapeHtml(sel?.id || '')}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="標記旗標">${isFlagged ? ICONS.flagFilled : ICONS.flag}</button>
           <div class="to-ribbon-sep"></div>
-          <button class="to-ribbon-btn" data-action="list-refresh" title="同步最新郵件">${ICONS.refresh}<span>同步</span></button>
+          <button class="to-ribbon-btn" data-action="list-refresh" title="重新整理最新貼文（重載頁面）">${ICONS.refresh}<span>同步</span></button>
         </div>
         <button class="to-copilot-orb ${this.bossMode ? 'boss-active' : ''}" data-action="boss-toggle" title="Copilot / 老闆鍵 (Esc)">
           ${ICONS.copilot}
@@ -1402,7 +1500,7 @@
           ${this.authorFilter || this.topicFilter ? `<button class="to-outline-btn" data-action="clear-author-filter" style="height:22px;font-size:11px">全部</button>` : ''}
         </div>
         <div class="to-list-actions">
-          <button class="to-icon-btn" data-action="list-refresh" title="載入最新/更多郵件">${ICONS.refresh}</button>
+          <button class="to-icon-btn" data-action="list-refresh" title="重新整理最新貼文（重載頁面）">${ICONS.refresh}</button>
           <button class="to-icon-btn ${this.filterMode !== 'all' ? 'active' : ''}" data-action="list-filter" data-has-dropdown="1" title="篩選郵件">${ICONS.filter}</button>
           <button class="to-icon-btn ${this.sortMode !== 'default' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="排序方式">${ICONS.sort}</button>
         </div>
@@ -1474,12 +1572,14 @@
 
       const posts = this.getVisiblePosts();
       if (!posts.length) {
+        const filtered = Boolean(this.searchQuery || this.authorFilter || this.topicFilter || this.filterMode !== 'all' || this.activeFolder !== 'inbox');
         setHtml(scrollEl, `
           <div class="to-empty-list">
-            <div>${this.feedOrder.length === 0 ? '正在從伺服器同步郵件中…' : '此資料夾目前沒有符合條件的郵件'}</div>
-            <div style="margin-top:12px">
-              <button class="to-load-more-btn" data-action="load-more">重新同步 / 載入更多</button>
-            </div>
+            <div role="status">${this.loadingMore ? '正在載入貼文…' : filtered ? '已載入的貼文中沒有符合條件的項目' : '尚未讀取到貼文，請確認 Threads 已登入並完成載入'}</div>
+            ${this.bossMode ? '' : `<div style="margin-top:12px">
+              <button class="to-load-more-btn" data-action="load-more" ${this.loadingMore ? 'disabled' : ''}>${this.loadingMore ? '載入中…' : '載入更多'}</button>
+              <button class="to-load-more-btn" data-action="list-refresh">重新整理</button>
+            </div>`}
           </div>
         `);
         return;
@@ -1577,14 +1677,13 @@
           key: 'footer',
           html: `
           <div class="to-list-footer">
-            <button class="to-load-more-btn" data-action="${isOffHome ? 'go-home-feed' : 'load-more'}">
-              ${
-                this.loadingMore
-                  ? '正在從伺服器同步更多郵件…'
-                  : isOffHome
-                    ? '返回「收件匣」載入其他郵件'
-                    : '載入更多郵件'
-              }
+            <div class="to-feed-status" role="status" aria-live="polite">
+              已顯示 ${posts.length} 則 · 共載入 ${this.feedOrder.length} 則
+              ${this.loadingMore ? ' · 載入中…' : this.feedLoadResult === 'stalled' ? ' · 暫未取得更多貼文' : ''}
+            </div>
+            <div class="to-feed-hint">${isOffHome ? '返回首頁即可繼續瀏覽' : this.searchQuery || this.authorFilter || this.topicFilter || this.activeFolder !== 'inbox' || this.filterMode !== 'all' || this.sortMode !== 'default' ? '搜尋與篩選僅針對已載入貼文' : this.feedLoadResult === 'stalled' ? '原站尚未提供下一批，請稍後手動重試' : '下滑時會自動載入下一批'}</div>
+            <button class="to-load-more-btn" data-action="${isOffHome ? 'go-home-feed' : 'load-more'}" ${this.loadingMore ? 'disabled' : ''}>
+              ${this.loadingMore ? '載入中…' : isOffHome ? '返回收件匣' : this.feedLoadResult === 'stalled' ? '重試載入' : '載入更多'}
             </button>
           </div>
         `

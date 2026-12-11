@@ -770,6 +770,10 @@ html.to-outlook-active::before {
   text-align: center;
 }
 
+.to-feed-status { color: var(--to-text-secondary); font-size: 12px; }
+.to-feed-hint { margin: 4px 0 10px; color: var(--to-text-muted); font-size: 11.5px; }
+.to-load-more-btn:disabled { opacity: .55; cursor: wait !important; }
+
 .to-subpage-banner {
   display: flex;
   align-items: center;
