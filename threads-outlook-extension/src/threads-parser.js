@@ -7,6 +7,7 @@
     '#7a3b2e', '#365838', '#4a4e69', '#1e6091'
   ];
 
+  const { externalUrl, postUrl, threadsUrl, mediaUrl } = window.TO_SECURITY;
   const liveNodeMap = new Map();
   const expandRepliesBtnMap = new Map();
 
@@ -160,7 +161,7 @@
       .filter((v) => isOwnedBy(v, container));
 
     for (const v of videoEls) {
-      const src = v.currentSrc || v.src || v.querySelector('source')?.src || '';
+      const src = mediaUrl(v.currentSrc || v.src || v.querySelector('source')?.src, location.origin);
       const vRect = v.getBoundingClientRect();
       if (vRect.width > 20 && vRect.height > 20) videoRects.push(vRect);
 
@@ -174,6 +175,7 @@
           }
         });
       }
+      poster = mediaUrl(poster, location.origin);
       if (src || poster) {
         videos.push({ src, poster });
       }
@@ -183,7 +185,7 @@
       .filter((img) => isOwnedBy(img, container));
 
     for (const img of imgEls) {
-      const src = img.src || '';
+      const src = mediaUrl(img.src, location.origin);
       if (!src || seenSrc.has(src) || videoThumbSrcs.has(src)) continue;
       if (authorAvatarSrc && src === authorAvatarSrc) continue;
 
@@ -247,17 +249,9 @@
       const isCardLike = hasPreviewImg || lines.length >= 2;
       if (!isCardLike) continue;
 
-      // Validate the actual destination, not just the Threads redirect URL.
-      let displayUrl;
-      try {
-        const outer = new URL(href);
-        const target = outer.hostname === 'l.threads.com' ? outer.searchParams.get('u') : null;
-        const parsed = target ? new URL(target) : outer;
-        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) continue;
-        displayUrl = parsed.href;
-      } catch (_) {
-        continue;
-      }
+      const displayUrl = externalUrl(href);
+      if (!displayUrl) continue;
+      thumb = mediaUrl(thumb, location.origin);
 
       if (seen.has(displayUrl)) continue;
       seen.add(displayUrl);
@@ -270,7 +264,7 @@
       }
 
       const firstLooksDomain = lines[0] && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(lines[0]);
-      const domain = firstLooksDomain ? lines[0] : fallbackDomain;
+      const domain = fallbackDomain; // Do not trust a preview's claimed hostname.
       const contentLines = firstLooksDomain ? lines.slice(1) : lines;
       const title = contentLines[0] || displayUrl;
       const subtitle = contentLines.slice(1).join(' · ');
@@ -416,8 +410,8 @@
     const timeEl = timeLink?.querySelector('time') ||
       Array.from(container.querySelectorAll('time')).find((t) => isOwnedBy(t, container));
 
-    const postHref = timeLink?.getAttribute('href') || '';
-    const postMatch = postHref.match(/\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const postHref = postUrl(timeLink?.getAttribute('href'), location.origin);
+    const postMatch = postHref && new URL(postHref).pathname.match(/^\/@([^/]+)\/post\/([A-Za-z0-9_-]+)\/?$/);
 
     const authorLink = ownedLinks.find((a) => {
       const h = a.getAttribute('href') || '';
@@ -435,15 +429,13 @@
     const baseOrigin = /^https?:$/i.test(location.protocol)
       ? location.origin
       : 'https://www.threads.com';
-    const fullUrl = postHref
-      ? new URL(postHref, baseOrigin).href
-      : `${baseOrigin}/@${author}`;
+    const fullUrl = postHref || threadsUrl(`/@${encodeURIComponent(author)}`, baseOrigin);
 
     const avatarImg = ownedLinks
       .filter((a) => /^\/@[^/]+\/?$/.test(a.getAttribute('href') || ''))
       .map((a) => a.querySelector('img'))
       .find(Boolean);
-    const authorAvatarSrc = avatarImg?.src || '';
+    const authorAvatarSrc = mediaUrl(avatarImg?.src, location.origin);
 
     const topicLink = ownedLinks.find((a) => {
       const h = a.getAttribute('href') || '';
@@ -767,6 +759,8 @@
   }
 
   function scrapePage() {
+    for (const [id, node] of liveNodeMap) if (!node.isConnected) liveNodeMap.delete(id);
+    for (const [id, node] of expandRepliesBtnMap) if (!node.isConnected) expandRepliesBtnMap.delete(id);
     const sidebar = scrapeSidebar();
     const containers = getTopLevelContainers().filter(
       (c) => !sidebar.roots.some((r) => r.contains(c))
@@ -889,14 +883,16 @@
     const container = liveNodeMap.get(post.id);
     if (container && document.contains(container)) {
       const timeLink = Array.from(container.querySelectorAll('a[href*="/post/"]'))
-        .find((a) => isOwnedBy(a, container) && a.querySelector('time'));
+        .find((a) => isOwnedBy(a, container) && a.querySelector('time') &&
+          postUrl(a.getAttribute('href'), location.origin) === post.url);
       if (timeLink) {
         timeLink.click();
         return true;
       }
     }
-    if (post.url) {
-      location.href = post.url;
+    const destination = postUrl(post.url, location.origin);
+    if (destination) {
+      location.href = destination;
       return true;
     }
     return false;

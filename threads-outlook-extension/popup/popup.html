@@ -32,7 +32,7 @@
       <label class="row-toggle">
         <div>
           <div class="row-label">預設模糊圖片與影片</div>
-          <div class="row-desc">顯示 Outlook「已封鎖影像」橫幅</div>
+          <div class="row-desc">僅隱藏顯示內容；Threads 原站仍可能載入媒體</div>
         </div>
         <input type="checkbox" id="opt-blurMedia" />
       </label>
@@ -40,7 +40,7 @@
       <label class="row-toggle">
         <div>
           <div class="row-label">滑鼠懸停微預覽圖片</div>
-          <div class="row-desc">游標移上模糊圖時可快速預覽</div>
+          <div class="row-desc">開啟會預先載入圖片；關閉時延後至顯示附件</div>
         </div>
         <input type="checkbox" id="opt-hoverPeek" />
       </label>
@@ -63,7 +63,8 @@
     </section>
 
     <section class="card">
-      <div class="section-title">個人化偽裝資訊</div>
+      <div class="section-title">個人化顯示資訊</div>
+      <p class="row-desc">設定保存在本機，但頁面可讀取顯示內容，請勿填寫真實姓名、Email 或其他敏感資訊。</p>
 
       <div class="field-group">
         <label for="opt-theme">介面主題</label>
@@ -85,7 +86,7 @@
 
       <div class="field-group">
         <label for="opt-tabTitle">瀏覽器分頁標題</label>
-        <input type="text" id="opt-tabTitle" placeholder="郵件 - Outlook（Gmail 主題保留此預設值時會自動改用 Gmail 標題）" />
+        <input type="text" id="opt-tabTitle" placeholder="郵件 - Outlook（Gmail 主題使用預設值時顯示 Inbox - Gmail）" />
       </div>
     </section>
 

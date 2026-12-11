@@ -30,27 +30,20 @@
   let lastUrl = location.href;
 
   function hasChromeStorage() {
-    return typeof chrome !== 'undefined' && Boolean(chrome.storage?.sync);
+    return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
   }
 
-  function loadSettings() {
-    return new Promise((resolve) => {
-      if (!hasChromeStorage()) {
-        resolve({ ...DEFAULT_SETTINGS });
-        return;
-      }
-      chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS), (data) => {
-        resolve({ ...DEFAULT_SETTINGS, ...(data || {}) });
-      });
-    });
+  async function loadSettings() {
+    if (!hasChromeStorage()) return { ...DEFAULT_SETTINGS };
+    const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
+    if (!response?.ok) throw new Error('Settings initialization failed');
+    return { ...DEFAULT_SETTINGS, ...response.settings };
   }
 
   function saveSettings(partial) {
-    settings = { ...settings, ...partial };
     if (hasChromeStorage()) {
-      chrome.storage.sync.set(partial);
+      chrome.storage.local.set(partial).catch(() => {});
     }
-    syncBootCache();
   }
 
   // boot.js (document_start) can't wait for async chrome.storage, so mirror the
@@ -62,7 +55,6 @@
         JSON.stringify({
           enabled: Boolean(settings.enabled),
           disguiseTab: Boolean(settings.disguiseTab),
-          tabTitle: currentTabTitle(),
           theme: isGmail() ? 'gmail' : 'outlook'
         })
       );
@@ -81,7 +73,7 @@
     const custom = settings.tabTitle || OUTLOOK_DEFAULT_TITLE;
     // Keep a user-customised title; only swap the stock Outlook one.
     if (isGmail() && custom === OUTLOOK_DEFAULT_TITLE) {
-      return `Inbox - ${settings.accountEmail || 'work@company.com.tw'} - Gmail`;
+      return 'Inbox - Gmail';
     }
     return custom;
   }
@@ -101,6 +93,7 @@
 
     const fav = currentFavicon();
     const ourIcons = [OUTLOOK_FAVICON_DATA_URI, GMAIL_FAVICON_DATA_URI];
+    originalFaviconHrefs = originalFaviconHrefs.filter(({ el }) => el.isConnected);
     const icons = Array.from(document.querySelectorAll('link[rel*="icon"]'));
     for (const el of icons) {
       const href = el.getAttribute('href');
@@ -149,6 +142,7 @@
         originalFaviconHrefs.forEach(({ el, href }) => {
           if (el && href) el.setAttribute('href', href);
         });
+        originalFaviconHrefs = [];
       }
       document.querySelectorAll('link[data-to-disguise="1"]').forEach((el) => el.remove());
     }
@@ -226,8 +220,16 @@
   }
 
   function applySettings(nextPartial) {
+    const patch = {};
+    for (const [key, value] of Object.entries(nextPartial)) {
+      if (!Object.hasOwn(DEFAULT_SETTINGS, key)) continue;
+      const next = value === undefined ? DEFAULT_SETTINGS[key] : value;
+      if (typeof next !== typeof DEFAULT_SETTINGS[key] || (key === 'theme' && !['outlook', 'gmail'].includes(next))) continue;
+      if (settings[key] !== next) patch[key] = next;
+    }
+    if (!Object.keys(patch).length) return;
     const prevEnabled = settings.enabled;
-    settings = { ...settings, ...nextPartial };
+    settings = { ...settings, ...patch };
     syncBootCache();
 
     if (settings.enabled) {
@@ -255,15 +257,15 @@
   }, 500);
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (!msg) return;
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (!msg || sender.id !== chrome.runtime.id) return;
       if (msg.type === 'SETTINGS_UPDATED') {
         applySettings(msg.settings || {});
         sendResponse?.({ ok: true });
       } else if (msg.type === 'TOGGLE_BOSS_MODE') {
         if (!settings.enabled) {
           saveSettings({ enabled: true });
-          activate();
+          applySettings({ enabled: true });
         }
         ui?.toggleBossMode();
         sendResponse?.({ ok: true, bossMode: Boolean(ui?.bossMode) });
@@ -279,7 +281,7 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'sync') return;
+      if (area !== 'local') return;
       const patch = {};
       for (const [k, v] of Object.entries(changes)) {
         patch[k] = v.newValue;
@@ -306,7 +308,12 @@
   };
 
   async function init() {
-    settings = await loadSettings();
+    try {
+      settings = await loadSettings();
+    } catch (_) {
+      deactivate();
+      return;
+    }
     syncBootCache();
     if (settings.enabled) {
       activate();

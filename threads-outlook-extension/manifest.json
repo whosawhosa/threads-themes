@@ -54,6 +54,7 @@
         "https://threads.net/*"
       ],
       "js": [
+        "src/security.js",
         "src/fake-emails.js",
         "src/threads-parser.js",
         "src/outlook-ui.js",

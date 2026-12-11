@@ -2,7 +2,7 @@
 
 這是一個 Chrome / Edge 擴充套件（Manifest V3），可以把 Threads 換成郵件信箱的外觀。提供兩種主題：**新版 Outlook（深色）** 和 **Gmail（淺色）**，另外還有圖片模糊、老闆鍵（`Esc`）、分頁偽裝等功能。功能說明請看 [threads-outlook-extension/README.md](threads-outlook-extension/README.md)。
 
-- 下載：[最新版本](https://github.com/letaidowaht/threads-themes/releases/latest)
+- 下載：[最新版本](https://github.com/whosawhosa/threads-themes/releases/latest)
 - 安裝頁：GitHub Pages（由 `pages.yml` 部署）
 
 ## 文件

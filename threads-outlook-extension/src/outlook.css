@@ -1136,6 +1136,12 @@ html.to-outlook-active::before {
   cursor: pointer;
 }
 
+.to-media-placeholder {
+  width: min(240px, 50vw);
+  height: 132px;
+  background: var(--to-bg, #141518);
+}
+
 .to-media-item img {
   display: block;
   max-width: 100%;

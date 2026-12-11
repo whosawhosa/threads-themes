@@ -39,7 +39,9 @@ async function notifyThreadsTabs(patch) {
 }
 
 async function initPopup() {
-  const stored = await chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS));
+  const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
+  if (!response?.ok) throw new Error('Settings initialization failed');
+  const stored = response.settings;
   const settings = { ...DEFAULT_SETTINGS, ...stored };
 
   for (const k of BOOL_KEYS) {
@@ -48,7 +50,7 @@ async function initPopup() {
     el.checked = Boolean(settings[k]);
     el.addEventListener('change', async () => {
       const patch = { [k]: el.checked };
-      await chrome.storage.sync.set(patch);
+      await chrome.storage.local.set(patch);
       await notifyThreadsTabs(patch);
     });
   }
@@ -58,13 +60,13 @@ async function initPopup() {
     themeEl.value = settings.theme === 'gmail' ? 'gmail' : 'outlook';
     themeEl.addEventListener('change', async () => {
       const patch = { theme: themeEl.value };
-      await chrome.storage.sync.set(patch);
+      await chrome.storage.local.set(patch);
       await notifyThreadsTabs(patch);
     });
   }
 
-  let debounceTimer = null;
   for (const k of TEXT_KEYS) {
+    let debounceTimer = null;
     const el = document.getElementById(`opt-${k}`);
     if (!el) continue;
     el.value = settings[k] || DEFAULT_SETTINGS[k];
@@ -73,7 +75,7 @@ async function initPopup() {
       debounceTimer = setTimeout(async () => {
         const val = el.value.trim() || DEFAULT_SETTINGS[k];
         const patch = { [k]: val };
-        await chrome.storage.sync.set(patch);
+        await chrome.storage.local.set(patch);
         await notifyThreadsTabs(patch);
       }, 250);
     });
@@ -112,4 +114,8 @@ async function initPopup() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', initPopup);
+document.addEventListener('DOMContentLoaded', () => {
+  initPopup().catch(() => {
+    document.getElementById('status-text').textContent = '設定讀取失敗，請重新載入擴充套件';
+  });
+});

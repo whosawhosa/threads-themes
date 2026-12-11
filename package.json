@@ -6,13 +6,13 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/letaidowaht/threads-themes.git"
+    "url": "https://github.com/whosawhosa/threads-themes.git"
   },
   "engines": {
     "node": ">=22.2"
   },
   "scripts": {
-    "check": "node scripts/check.mjs",
+    "check": "node scripts/check.mjs && node --test scripts/security.test.mjs",
     "build": "node scripts/build.mjs",
     "sync-version": "node scripts/sync-version.mjs",
     "version": "node scripts/sync-version.mjs && git add threads-outlook-extension/manifest.json",

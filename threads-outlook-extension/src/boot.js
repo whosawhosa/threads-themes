@@ -7,10 +7,19 @@
   const BOOT_KEY = 'to-outlook-boot';
   const root = document.documentElement;
 
-  let cache = { enabled: true, disguiseTab: true, tabTitle: '郵件 - Outlook' };
+  let cache = { enabled: true, disguiseTab: true, theme: 'outlook' };
   try {
     const raw = localStorage.getItem(BOOT_KEY);
-    if (raw) cache = { ...cache, ...JSON.parse(raw) };
+    if (raw) {
+      const previous = JSON.parse(raw);
+      cache = {
+        enabled: previous?.enabled !== false,
+        disguiseTab: previous?.disguiseTab !== false,
+        theme: previous?.theme === 'gmail' ? 'gmail' : 'outlook'
+      };
+      // Drop legacy custom titles (which could contain personal information).
+      localStorage.setItem(BOOT_KEY, JSON.stringify(cache));
+    }
   } catch (_) {}
 
   if (!cache.enabled) return;
@@ -20,7 +29,7 @@
 
   // Keep the tab title disguised from the very first frame until content.js takes over.
   if (cache.disguiseTab) {
-    const title = cache.tabTitle || '郵件 - Outlook';
+    const title = cache.theme === 'gmail' ? 'Inbox - Gmail' : '郵件 - Outlook';
     const enforce = () => {
       if (document.title !== title) document.title = title;
     };

@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  const { httpUrl, mediaUrl } = window.TO_SECURITY;
+
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -70,11 +72,10 @@
   }
 
   function linkifyText(text) {
-    const escaped = escapeHtml(text);
-    return escaped.replace(
-      /(https?:\/\/[^\s<]+)/g,
-      '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
-    );
+    return String(text || '').split(/(https?:\/\/[^\s<>"']+)/gi).map((part, index) => {
+      const href = index % 2 ? httpUrl(part) : '';
+      return href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(part)}</a>` : escapeHtml(part);
+    }).join('');
   }
 
   const ICONS = {
@@ -306,6 +307,7 @@
       });
 
       this.root.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
         const target = e.target.closest('[data-action]');
         if (!target) return;
         const action = target.dataset.action;
@@ -321,7 +323,7 @@
     }
 
     handleKeydown(e) {
-      if (!this.root) return;
+      if (!e.isTrusted || !this.root) return;
       const inInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
 
       if (e.key === 'Escape') {
@@ -986,7 +988,7 @@
           const idx = Number(el.dataset.index || 0);
           const post = this.feedPosts.get(postId) ||
             Array.from(this.repliesByPostId.values()).flat().find((r) => r.id === postId);
-          if (post && post.images?.length) {
+          if (post && Number.isInteger(idx) && idx >= 0 && idx < (post.images?.length || 0)) {
             this.lightbox = { images: post.images, index: idx };
             this.renderModal();
           }
@@ -1244,13 +1246,13 @@
           <button class="to-ribbon-btn" data-action="delete-selected" ${hasSel ? '' : 'disabled'} title="封存">${ICONS.archive}</button>
           <button class="to-ribbon-btn" data-action="mark-read-toggle" title="清理">${ICONS.sweep}</button>
           <div class="to-ribbon-sep"></div>
-          <button class="to-ribbon-btn" data-action="load-replies" data-post-id="${sel?.id || ''}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="展開回覆串">${ICONS.reply}</button>
-          <button class="to-ribbon-btn" data-action="repost-post" data-post-id="${sel?.id || ''}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="轉寄 / 轉發">${ICONS.forward}</button>
+          <button class="to-ribbon-btn" data-action="load-replies" data-post-id="${escapeHtml(sel?.id || '')}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="展開回覆串">${ICONS.reply}</button>
+          <button class="to-ribbon-btn" data-action="repost-post" data-post-id="${escapeHtml(sel?.id || '')}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="轉寄 / 轉發">${ICONS.forward}</button>
           <div class="to-ribbon-sep"></div>
           <button class="to-ribbon-btn" data-action="quick-steps" data-has-dropdown="1">${ICONS.bolt}<span>快速步驟</span>${ICONS.caretDown}</button>
           <div class="to-ribbon-sep"></div>
           <button class="to-ribbon-btn" data-action="mark-read-toggle">${ICONS.markRead}<span>${hasSel ? '已讀取/未讀取' : '全部標記為已讀取'}</span></button>
-          <button class="to-ribbon-btn ${isFlagged ? 'active' : ''}" data-action="flag-selected" data-post-id="${sel?.id || ''}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="標記旗標">${isFlagged ? ICONS.flagFilled : ICONS.flag}</button>
+          <button class="to-ribbon-btn ${isFlagged ? 'active' : ''}" data-action="flag-selected" data-post-id="${escapeHtml(sel?.id || '')}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="標記旗標">${isFlagged ? ICONS.flagFilled : ICONS.flag}</button>
           <div class="to-ribbon-sep"></div>
           <button class="to-ribbon-btn" data-action="list-refresh" title="同步最新郵件">${ICONS.refresh}<span>同步</span></button>
         </div>
@@ -1761,7 +1763,7 @@
                 </div>
                 ${post.blockedBanner ? `
                   <div class="to-blocked-banner">
-                    <div class="to-blocked-banner-left">${ICONS.info}<span>已封鎖影像和指令碼。</span></div>
+                    <div class="to-blocked-banner-left">${ICONS.info}<span>模擬郵件提示（非安全掃描結果）。</span></div>
                     <div class="to-blocked-banner-btns">
                       <button class="to-outline-btn">顯示內容</button>
                       <button class="to-outline-btn">報告 ${ICONS.caretDown}</button>
@@ -1896,7 +1898,7 @@
                 <div class="to-blocked-banner">
                   <div class="to-blocked-banner-left">
                     ${ICONS.info}
-                    <span>${isRevealed ? `已顯示附件內容（${mediaSummaryParts.join('、')}）。` : `已封鎖影像和指令碼。（含 ${mediaSummaryParts.join('、')}，按空白鍵或點擊顯示）`}</span>
+                    <span>${isRevealed ? `已顯示附件內容（${mediaSummaryParts.join('、')}）。` : `媒體已隱藏（${mediaSummaryParts.join('、') || '含預覽圖片'}；按空白鍵或點擊顯示）。原站仍可能載入資源。`}</span>
                   </div>
                   <div class="to-blocked-banner-btns">
                     <button class="to-outline-btn" data-action="toggle-reveal-media" data-post-id="${escapeHtml(post.id)}">
@@ -1949,6 +1951,8 @@
       if (!post.images?.length && !post.videos?.length) return '';
       const blurClass = isRevealed ? '' : `blurred ${this.settings.hoverPeek ? 'hover-peek' : ''}`;
       const revealId = revealTargetId || post.id;
+      const showImages = isRevealed || this.settings.hoverPeek;
+      const placeholder = '<div class="to-media-placeholder" aria-hidden="true"></div>';
 
       const imgHtml = (post.images || []).map((img, idx) => `
         <div class="to-media-item ${blurClass}"
@@ -1956,7 +1960,7 @@
              data-post-id="${escapeHtml(isRevealed ? post.id : revealId)}"
              data-index="${idx}"
              title="${isRevealed ? '點擊放大檢視 (← → 切換)' : '點擊解除模糊'}">
-          <img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" loading="lazy" />
+          ${showImages && mediaUrl(img.src, location.origin) ? `<img src="${escapeHtml(mediaUrl(img.src, location.origin))}" alt="${escapeHtml(img.alt)}" loading="lazy" referrerpolicy="no-referrer" />` : placeholder}
           ${!isRevealed ? `<div class="to-media-badge"><span>圖片附件 #${idx + 1}（點擊顯示）</span></div>` : ''}
         </div>
       `).join('');
@@ -1964,9 +1968,11 @@
       const vidHtml = (post.videos || []).map((v, idx) => `
         <div class="to-media-item ${blurClass}"
              ${!isRevealed ? `data-action="toggle-reveal-media" data-post-id="${escapeHtml(revealId)}"` : ''}>
-          ${v.src
-            ? `<video src="${escapeHtml(v.src)}" ${v.poster ? `poster="${escapeHtml(v.poster)}"` : ''} controls muted playsinline preload="metadata"></video>`
-            : `<img src="${escapeHtml(v.poster)}" alt="影片縮圖" loading="lazy" />`
+          ${isRevealed && mediaUrl(v.src, location.origin)
+            ? `<video src="${escapeHtml(mediaUrl(v.src, location.origin))}" ${mediaUrl(v.poster, location.origin) ? `poster="${escapeHtml(mediaUrl(v.poster, location.origin))}"` : ''} controls muted playsinline preload="none"></video>`
+            : showImages && mediaUrl(v.poster, location.origin)
+              ? `<img src="${escapeHtml(mediaUrl(v.poster, location.origin))}" alt="影片縮圖" loading="lazy" referrerpolicy="no-referrer" />`
+              : placeholder
           }
           ${!isRevealed ? `<div class="to-media-badge"><span>影片附件 #${idx + 1}（預設靜音）</span></div>` : ''}
         </div>
@@ -1991,11 +1997,11 @@
     renderLinkCardsHtml(cards, isRevealed = true) {
       if (!cards?.length) return '';
       const blurClass = isRevealed ? '' : `blurred ${this.settings.hoverPeek ? 'hover-peek' : ''}`;
-      return cards.map((c) => `
-        <a class="to-link-card" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer">
+      return cards.filter((c) => httpUrl(c.url)).map((c) => `
+        <a class="to-link-card" href="${escapeHtml(httpUrl(c.url))}" target="_blank" rel="noopener noreferrer">
           ${c.thumb ? `
             <div class="to-link-card-thumb ${blurClass}">
-              <img src="${escapeHtml(c.thumb)}" alt="" loading="lazy" />
+              ${(isRevealed || this.settings.hoverPeek) && mediaUrl(c.thumb, location.origin) ? `<img src="${escapeHtml(mediaUrl(c.thumb, location.origin))}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : ''}
             </div>
           ` : ''}
           <div class="to-link-card-info">
@@ -2072,10 +2078,15 @@
       if (this.lightbox) {
         const { images, index } = this.lightbox;
         const cur = images[index];
+        if (!cur || !mediaUrl(cur.src, location.origin)) {
+          this.lightbox = null;
+          slot.innerHTML = '';
+          return;
+        }
         slot.innerHTML = `
           <div class="to-modal-backdrop" data-action="close-modal">
             <div class="to-lightbox-wrap">
-              <img class="to-lightbox-img" src="${escapeHtml(cur.src)}" alt="${escapeHtml(cur.alt)}" />
+              <img class="to-lightbox-img" src="${escapeHtml(mediaUrl(cur.src, location.origin))}" alt="${escapeHtml(cur.alt)}" referrerpolicy="no-referrer" />
               <div class="to-lightbox-bar">
                 ${images.length > 1 ? `<button class="to-outline-btn" data-action="lightbox-prev">← 上一張</button>` : ''}
                 <span>${index + 1} / ${images.length}</span>
@@ -2126,7 +2137,8 @@
         </div>
       `;
       slot.querySelectorAll('[data-dd-idx]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (e) => {
+          if (!e.isTrusted) return;
           const idx = Number(btn.dataset.ddIdx);
           const item = items[idx];
           this.dropdown = null;
