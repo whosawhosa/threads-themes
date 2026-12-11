@@ -672,10 +672,52 @@ html.to-outlook-active::before {
 .to-pull-refresh:empty {
   display: none;
 }
+.to-reading-nav {
+  flex-shrink: 0;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--to-border);
+  background: var(--to-bg-pane);
+  color: var(--to-text-secondary);
+  font-size: 11.5px;
+}
+.to-reading-nav:empty { display: none; }
+.to-nav-status, .to-nav-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.to-nav-status {
+  justify-content: space-between;
+  margin-bottom: 5px;
+  color: var(--to-text-muted);
+}
+#to-outlook-root .to-nav-actions button {
+  padding: 4px 6px;
+  border: 1px solid var(--to-border);
+  border-radius: 4px;
+  color: var(--to-text-primary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+#to-outlook-root .to-nav-actions button:not(:disabled):hover,
+#to-outlook-root .to-nav-actions button[aria-pressed="true"] {
+  color: var(--to-accent);
+  background: var(--to-bg-selected);
+}
+#to-outlook-root .to-nav-actions button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+#to-outlook-root .to-nav-actions button:focus-visible {
+  outline: 2px solid var(--to-accent);
+  outline-offset: 1px;
+}
 .to-list-scroll {
   flex: 1;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  overflow-anchor: none;
   min-height: 0;
 }
 

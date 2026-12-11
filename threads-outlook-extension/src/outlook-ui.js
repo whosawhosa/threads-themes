@@ -188,6 +188,8 @@
       this.authorFilter = '';
 
       this.readIds = new Set();
+      this.readingPositions = new Map();
+      this.replyLoadFailedIds = new Set();
       this.flaggedIds = new Set();
       this.deletedIds = new Set();
       this.revealedMediaIds = new Set();
@@ -235,6 +237,8 @@
     }
 
     unmount() {
+      this.rememberCurrentReadingPosition(this.root?.querySelector('#to-reading-pane'));
+      this._lastRenderedReadingId = null;
       this.resetPullRefresh();
       this.cancelFeedLoad();
       document.removeEventListener('keydown', this._boundKeydown, true);
@@ -292,6 +296,7 @@
                 <aside class="to-folder-pane" id="to-folder-pane"></aside>
                 <section class="to-list-pane" id="to-list-pane">
                   <div class="to-list-header" id="to-list-header"></div>
+                  <div class="to-reading-nav" id="to-reading-nav"></div>
                   <div class="to-new-posts-notice" id="to-new-posts-notice" role="status" aria-live="polite"></div>
                   <div class="to-pull-refresh" id="to-pull-refresh" role="status" aria-live="polite"></div>
                   <div class="to-list-scroll" id="to-list-scroll"></div>
@@ -356,8 +361,10 @@
     }
 
     handleKeydown(e) {
-      if (!e.isTrusted || !this.root) return;
-      const inInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+      if (!e.isTrusted || !this.root || e.defaultPrevented || e.isComposing ||
+          e.ctrlKey || e.metaKey || e.altKey) return;
+      const active = document.activeElement;
+      const inInput = Boolean(active?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),button,a[href]'));
 
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -392,8 +399,12 @@
         return;
       }
 
-      if (inInput) return;
-
+      if (inInput || e.shiftKey || this.dropdown || this.helpOpen) return;
+      if (!this.bossMode && e.key.toLowerCase() === 'n' && this.canUseReadingNav()) {
+        e.preventDefault();
+        this.selectNextUnread();
+        return;
+      }
       if (e.key === 'ArrowDown' || e.key === 'j') {
         e.preventDefault();
         this.stepSelection(1);
@@ -458,7 +469,8 @@
                 (p.linkCards?.length || 0) !== (r.linkCards?.length || 0)
               );
             });
-          if (repliesDiffer || this.loadingRepliesId === scraped.mainPost.id) {
+          const recovered = this.replyLoadFailedIds.delete(scraped.mainPost.id);
+          if (repliesDiffer || this.loadingRepliesId === scraped.mainPost.id || recovered) {
             this.repliesByPostId.set(scraped.mainPost.id, scraped.replies);
             this.expandedRepliesIds.add(scraped.mainPost.id);
             if (this.loadingRepliesId === scraped.mainPost.id) {
@@ -1042,22 +1054,88 @@
       return this.feedPosts.get(this.selectedPostId) || null;
     }
 
+    canUseReadingNav() {
+      return !this.bossMode && ['mail', 'todo'].includes(this.activeRail) && !this.isSideFolder();
+    }
+
+    selectNextUnread() {
+      if (!this.canUseReadingNav()) return false;
+      const posts = this.getVisiblePosts();
+      const index = posts.findIndex(p => p.id === this.selectedPostId);
+      const ordered = posts.slice(index + 1).concat(posts.slice(0, index + 1));
+      const next = ordered.find(p => !this.readIds.has(p.id));
+      if (!next) {
+        this.showToast('目前清單沒有未讀貼文');
+        return false;
+      }
+      this.selectPost(next.id);
+      this.revealSelectedRow(next.id);
+      return true;
+    }
+
+    revealSelectedRow(id) {
+      const row = Array.from(this.root?.querySelectorAll?.('[data-action="select-mail"]') || [])
+        .find(el => el.dataset.postId === id);
+      row?.scrollIntoView({ block: 'nearest' });
+    }
+
+    jumpListTop() {
+      const scroll = this.root?.querySelector('#to-list-scroll');
+      if (scroll) scroll.scrollTop = 0;
+      this._lastListScrollTop = 0;
+    }
+
+    toggleUnreadView() {
+      if (!this.canUseReadingNav()) return;
+      this.filterMode = this.filterMode === 'unread' ? 'all' : 'unread';
+      this.jumpListTop();
+      this.renderMailList();
+    }
+
+    renderReadingNav() {
+      const slot = this.root?.querySelector('#to-reading-nav');
+      if (!slot) return;
+      if (!this.canUseReadingNav()) {
+        setHtml(slot, '');
+        return;
+      }
+      const posts = this.getVisiblePosts();
+      const unread = posts.filter(post => !this.readIds.has(post.id)).length;
+      const index = posts.findIndex(post => post.id === this.selectedPostId);
+      const count = index >= 0 ? `${index + 1} / ${posts.length}` : `${posts.length} 則`;
+      const nextDisabled = !posts.length || (index === posts.length - 1 && !this.canAutoLoadFeed());
+      setHtml(slot, `
+        <div class="to-nav-status">
+          <span>${escapeHtml(this.sortLabel())} · ${count}</span>
+          <span aria-live="polite">未讀 ${unread} 則</span>
+        </div>
+        <div class="to-nav-actions">
+          <button type="button" data-action="previous-post" title="上一則 (↑ / K)" ${index <= 0 ? 'disabled' : ''}>‹ 上一則</button>
+          <button type="button" data-action="next-post" title="下一則 (↓ / J)" ${nextDisabled ? 'disabled' : ''}>下一則 ›</button>
+          <button type="button" data-action="next-unread" title="下一則未讀 (N)" ${unread ? '' : 'disabled'}>下一則未讀</button>
+          <button type="button" data-action="toggle-unread-view" aria-pressed="${this.filterMode === 'unread'}">${this.filterMode === 'unread' ? '全部' : '只看未讀'}</button>
+          <button type="button" data-action="jump-list-top" aria-label="回到列表頂端" title="回到列表頂端">↑</button>
+        </div>
+      `);
+    }
+
     stepSelection(delta) {
       const list = this.getVisiblePosts();
       if (!list.length) return;
       const curId = this.bossMode ? this.bossSelectedId : this.selectedPostId;
       const idx = list.findIndex((p) => p.id === curId);
       const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
-      this.selectPost(list[nextIdx].id);
-      const row = Array.from(this.root?.querySelectorAll('[data-action="select-mail"]') || [])
-        .find(el => el.dataset.postId === list[nextIdx].id);
-      row?.scrollIntoView({ block: 'nearest' });
+      if (nextIdx !== idx) {
+        this.selectPost(list[nextIdx].id);
+        this.revealSelectedRow(list[nextIdx].id);
+      }
       if (delta > 0 && nextIdx >= list.length - 2 && this.canAutoLoadFeed()) {
         this.requestMoreFeedPosts({ automatic: true });
       }
     }
 
     selectPost(postId) {
+      if (!postId) return;
       if (this.bossMode) {
         this.bossSelectedId = postId;
         this.renderMailList();
@@ -1065,6 +1143,7 @@
         return;
       }
 
+      if (!this.feedPosts.has(postId)) return;
       if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl() && postId !== this.selectedPostId) {
         this.navigatedDetailFromFeed = false;
         this.loadingRepliesId = null;
@@ -1228,6 +1307,21 @@
         case 'select-mail':
           this.selectPost(el.dataset.postId);
           break;
+        case 'previous-post':
+          this.stepSelection(-1);
+          break;
+        case 'next-post':
+          this.stepSelection(1);
+          break;
+        case 'next-unread':
+          this.selectNextUnread();
+          break;
+        case 'toggle-unread-view':
+          this.toggleUnreadView();
+          break;
+        case 'jump-list-top':
+          this.jumpListTop();
+          break;
         case 'close-reading':
           if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl()) {
             this.navigatedDetailFromFeed = false;
@@ -1364,8 +1458,9 @@
         case 'load-replies': {
           const postId = el.dataset.postId;
           const post = this.feedPosts.get(postId);
-          if (!post) return;
-          if (this.expandedRepliesIds.has(postId) && this.repliesByPostId.has(postId)) {
+          if (!post || this.loadingRepliesId === postId) return;
+          const retry = this.replyLoadFailedIds.delete(postId);
+          if (!retry && this.expandedRepliesIds.has(postId) && this.repliesByPostId.has(postId)) {
             this.expandedRepliesIds.delete(postId);
             if (this.navigatedDetailFromFeed && window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
               this.navigatedDetailFromFeed = false;
@@ -1375,22 +1470,28 @@
             return;
           }
           this.expandedRepliesIds.add(postId);
-          if (window.TO_PARSER?.getPostDetailIdFromUrl() === postId) {
-            window.TO_CONTENT?.forceRescrape();
-            this.renderReadingPane();
-            return;
-          }
           this.loadingRepliesId = postId;
-          this.navigatedDetailFromFeed = true;
           this.renderReadingPane();
-          window.TO_PARSER?.navigateToPostDetail(post);
+          if (window.TO_PARSER?.getPostDetailIdFromUrl?.() === postId) {
+            window.TO_CONTENT?.forceRescrape();
+          } else {
+            this.navigatedDetailFromFeed = true;
+            if (!window.TO_PARSER?.navigateToPostDetail?.(post)) {
+              this.loadingRepliesId = null;
+              this.navigatedDetailFromFeed = false;
+              this.replyLoadFailedIds.add(postId);
+              this.renderReadingPane();
+              return;
+            }
+          }
           setTimeout(() => {
             if (this.loadingRepliesId === postId) {
               this.loadingRepliesId = null;
+              this.replyLoadFailedIds.add(postId);
               window.TO_CONTENT?.forceRescrape();
-              this.renderReadingPane();
+              if (this.root) this.renderReadingPane();
             }
-          }, 4200);
+          }, 6500);
           break;
         }
         case 'filter-author': {
@@ -1758,6 +1859,7 @@
       const scrollEl = this.root.querySelector('#to-list-scroll');
       if (!header || !scrollEl) return;
       this.renderNewPostsNotice();
+      this.renderReadingNav();
       if (!this._pullRefreshing && !this.canPullRefresh(scrollEl) && this._pullAmount) this.resetPullRefresh();
 
       const folderTitles = {
@@ -1957,9 +2059,28 @@
       this.restoreListAnchor(scrollEl, anchor);
     }
 
+    rememberReadingPosition(id, top) {
+      if (!id || !Number.isFinite(top)) return;
+      this.readingPositions.delete(id);
+      this.readingPositions.set(id, Math.max(0, top));
+      if (this.readingPositions.size > 100) {
+        this.readingPositions.delete(this.readingPositions.keys().next().value);
+      }
+    }
+
+    rememberCurrentReadingPosition(pane) {
+      const scroll = pane?.querySelector('.to-reading-scroll');
+      if (scroll && this._lastRenderedReadingId) {
+        this.rememberReadingPosition(this._lastRenderedReadingId, scroll.scrollTop);
+      }
+    }
+
     renderReadingPane() {
-      const pane = this.root.querySelector('#to-reading-pane');
+      const pane = this.root?.querySelector('#to-reading-pane');
       if (!pane) return;
+      this.rememberCurrentReadingPosition(pane);
+      if (this.bossMode || this.isSideFolder() || ['calendar','compose'].includes(this.activeRail) ||
+          !this.getSelectedPost()) this._lastRenderedReadingId = null;
 
       if (this.activeRail === 'calendar') {
         const fp = 'rail:calendar';
@@ -2167,6 +2288,8 @@
         isFlagged,
         isRepliesOpen,
         isLoadingReplies,
+        this.replyLoadFailedIds.has(post.id),
+        post.fullTimeLabel,
         replySig
       ].join('§');
 
@@ -2174,11 +2297,7 @@
       this._lastReadingFp = readingFp;
       pane.classList.remove('empty-wallpaper');
 
-      const prevReadingScrollEl = pane.querySelector('.to-reading-scroll');
-      const prevReadingScrollTop =
-        prevReadingScrollEl && this._lastRenderedReadingId === post.id
-          ? prevReadingScrollEl.scrollTop
-          : 0;
+      const prevReadingScrollTop = this.readingPositions.get(post.id) || 0;
       this._lastRenderedReadingId = post.id;
       const postHasLinkThumbs = (post.linkCards || []).some((c) => Boolean(c.thumb));
       const repliesHaveVisualMedia = replies.some(
@@ -2287,8 +2406,10 @@
                     <span>${
                       isLoadingReplies
                         ? '正在載入回覆串…'
-                        : isRepliesOpen && replies.length
-                          ? `收合回覆串 (${replies.length} 則)`
+                        : this.replyLoadFailedIds.has(post.id)
+                          ? '重試載入回覆'
+                          : isRepliesOpen && this.repliesByPostId.has(post.id)
+                            ? `收合回覆串 (${replies.length} 則)`
                           : `檢視回覆串${post.replyCount ? ` (${escapeHtml(post.replyCount)} 則)` : ''}`
                     }</span>
                   </button>
@@ -2375,6 +2496,12 @@
     }
 
     renderRepliesHtml(replies, isLoading, isRevealed, rootPostId) {
+      if (!isLoading && this.replyLoadFailedIds.has(rootPostId)) {
+        return `<div class="to-replies-section"><div class="to-reply-card" role="status">
+          尚未取得回覆，請重試；這不代表貼文沒有留言。
+          <button type="button" class="to-outline-btn" data-action="load-replies" data-post-id="${escapeHtml(rootPostId)}">重試</button>
+        </div></div>`;
+      }
       if (isLoading && !replies.length) {
         return `<div class="to-replies-section"><div class="to-reply-card" style="color:var(--to-text-muted)">正在從伺服器擷取郵件回覆串，請稍候…</div></div>`;
       }
@@ -2467,7 +2594,8 @@
               <h3>鍵盤快速鍵與操作說明</h3>
               <div class="to-shortcut-list">
                 <div class="to-shortcut-row"><span>老闆鍵（切換為模擬工作郵件 / 返回）</span><span class="to-kbd">Esc</span></div>
-                <div class="to-shortcut-row"><span>上一封 / 下一封郵件</span><span class="to-kbd">↑ / ↓</span></div>
+                <div class="to-shortcut-row"><span>上一則 / 下一則貼文</span><span class="to-kbd">↑ / ↓ 或 K / J</span></div>
+                <div class="to-shortcut-row"><span>下一則未讀貼文</span><span class="to-kbd">N</span></div>
                 <div class="to-shortcut-row"><span>顯示或隱藏目前郵件的圖片與影片</span><span class="to-kbd">Space</span></div>
                 <div class="to-shortcut-row"><span>燈箱內切換上下張圖片</span><span class="to-kbd">← / →</span></div>
                 <div class="to-shortcut-row"><span>全站開關 Outlook 模式</span><span class="to-kbd">Alt + Shift + O</span></div>

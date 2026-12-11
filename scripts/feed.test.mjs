@@ -183,6 +183,47 @@ const cases = [
     eq(h.ui.getVisiblePosts()[0].id,'b');
     h.ui.ingestScrapedData({mode:'feed',posts:[post('a',200),post('b',100)]});
     eq(h.ui.getVisiblePosts()[0].id,'a'); eq(h.ui.feedOrder.length,2);
+  }],
+  ['next unread continues from selection and wraps through visible list', (h,eq) => {
+    h.ui._prefillDone=true;
+    h.feed('a','b','c','d');
+    h.ui.selectedPostId='b';
+    h.ui.readIds.add('b'); h.ui.readIds.add('c');
+    h.ui.selectPost=id=>{h.ui.selectedPostId=id;h.ui.readIds.add(id)};
+    h.ui.showToast=()=>{};
+    eq(h.ui.selectNextUnread(),true);eq(h.ui.selectedPostId,'d');
+    eq(h.ui.selectNextUnread(),true);eq(h.ui.selectedPostId,'a');
+    eq(h.ui.selectNextUnread(),false);
+  }],
+  ['navigation does not reselect same item at boundaries', (h,eq) => {
+    h.ui._prefillDone=true;h.feed('a','b');h.ui.selectedPostId='a';
+    let calls=0;h.ui.selectPost=id=>{calls++;h.ui.selectedPostId=id};
+    h.ui.stepSelection(-1);eq(calls,0);
+    h.ui.stepSelection(1);eq(calls,1);eq(h.ui.selectedPostId,'b');
+  }],
+  ['unread toggle and jump to top keep selection', (h,eq) => {
+    h.ui._prefillDone=true;h.feed('a','b');h.ui.selectedPostId='a';
+    h.ui.readIds.add('a');h.scroll.scrollTop=280;
+    h.ui.toggleUnreadView();eq(h.scroll.scrollTop,0);
+    eq(h.ui.getVisiblePosts().map(p=>p.id).join(','),'b');
+    eq(h.ui.selectedPostId,'a');
+    h.ui.toggleUnreadView();eq(h.ui.getVisiblePosts().length,2);
+  }],
+  ['per-post reading positions are bounded to 100', (h,eq) => {
+    h.ui.rememberReadingPosition('first',420);
+    h.ui.rememberReadingPosition('second',90);
+    eq(h.ui.readingPositions.get('first'),420);
+    h.ui._lastRenderedReadingId='first';
+    h.ui.rememberCurrentReadingPosition({querySelector:()=>({scrollTop:560})});
+    eq(h.ui.readingPositions.get('first'),560);
+    for(let i=0;i<101;i++)h.ui.rememberReadingPosition('post'+i,i);
+    eq(h.ui.readingPositions.size,100);eq(h.ui.readingPositions.has('first'),false);
+  }],
+  ['failed reply navigation is explicit and retryable', (h,eq) => {
+    h.ui._prefillDone=true;h.feed('a');h.ui.selectedPostId='a';
+    h.ui.handleAction('load-replies',{dataset:{postId:'a'}},{});
+    eq(h.ui.loadingRepliesId,null);eq(h.ui.replyLoadFailedIds.has('a'),true);
+    eq(h.ui.renderRepliesHtml([],false,false,'a').includes('重試'),true);
   }]
 ];
 for (const [name, check] of cases) test(name, () => check(harness(context => runInNewContext(source, context)), assert.equal));

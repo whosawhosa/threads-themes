@@ -25,6 +25,7 @@
   let observer = null;
   let titleObserver = null;
   let scrapeTimer = null;
+  let scrapeDueAt = Infinity;
   let originalTitle = document.title;
   let originalFaviconHrefs = [];
   let lastUrl = location.href;
@@ -148,15 +149,26 @@
     }
   }
 
-  function scheduleScrape(delay = 220) {
-    if (!settings.enabled || !ui) return;
+  function cancelScheduledScrape() {
     clearTimeout(scrapeTimer);
+    scrapeTimer = null;
+    scrapeDueAt = Infinity;
+  }
+
+  function scheduleScrape(delay = 220) {
+    if (!settings.enabled || !ui || document.hidden) return;
+    // An existing earlier deadline must not be postponed by ongoing mutations.
+    const due = Date.now() + Math.max(0, delay);
+    if (scrapeTimer !== null && scrapeDueAt <= due) return;
+    cancelScheduledScrape();
+    scrapeDueAt = due;
     scrapeTimer = setTimeout(() => {
       scrapeTimer = null;
-      if (!settings.enabled || !ui || !window.TO_PARSER) return;
+      scrapeDueAt = Infinity;
+      if (!settings.enabled || !ui || document.hidden || !window.TO_PARSER) return;
       const scraped = window.TO_PARSER.scrapePage();
       ui.ingestScrapedData(scraped);
-    }, delay);
+    }, Math.max(0, due - Date.now()));
   }
 
   function startObserver() {
@@ -190,8 +202,7 @@
       observer.disconnect();
       observer = null;
     }
-    clearTimeout(scrapeTimer);
-    scrapeTimer = null;
+    cancelScheduledScrape();
   }
 
   function activate() {
@@ -257,6 +268,11 @@
       }
     }
   }, 500);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancelScheduledScrape();
+    else if (settings.enabled && ui) scheduleScrape(0);
+  });
 
   // Passive foreground check: read the existing DOM, never fetch or reload.
   // MutationObserver remains the main update mechanism.
