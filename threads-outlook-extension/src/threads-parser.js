@@ -247,14 +247,16 @@
       const isCardLike = hasPreviewImg || lines.length >= 2;
       if (!isCardLike) continue;
 
-      let displayUrl = href;
+      // Validate the actual destination, not just the Threads redirect URL.
+      let displayUrl;
       try {
-        const u = new URL(href);
-        if (u.hostname === 'l.threads.com' && u.searchParams.get('u')) {
-          displayUrl = u.searchParams.get('u');
-        }
+        const outer = new URL(href);
+        const target = outer.hostname === 'l.threads.com' ? outer.searchParams.get('u') : null;
+        const parsed = target ? new URL(target) : outer;
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+        displayUrl = parsed.href;
       } catch (_) {
-        // Keep original href
+        continue;
       }
 
       if (seen.has(displayUrl)) continue;
