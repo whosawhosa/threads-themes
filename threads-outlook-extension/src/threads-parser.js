@@ -22,9 +22,9 @@
   function formatTimeParts(date) {
     if (!date || Number.isNaN(date.getTime())) {
       return {
-        bucket: '今天',
-        timeLabel: '剛剛',
-        fullTimeLabel: '今天'
+        bucket: '時間不明',
+        timeLabel: '時間不明',
+        fullTimeLabel: '未取得確切發文時間'
       };
     }
 
@@ -444,7 +444,8 @@
     const topicTag = (topicLink?.innerText || '').trim();
 
     const dtAttr = timeEl?.getAttribute('datetime');
-    const dateObj = dtAttr ? new Date(dtAttr) : null;
+    const parsedDate = dtAttr ? new Date(dtAttr) : null;
+    const dateObj = parsedDate && Number.isFinite(parsedDate.getTime()) ? parsedDate : null;
     const { bucket, timeLabel, fullTimeLabel } = formatTimeParts(dateObj);
     const rawRelTime = (timeEl?.innerText || '').trim();
 
@@ -495,11 +496,11 @@
       topicTag,
       url: fullUrl,
       postHref,
-      timestamp: dateObj ? dateObj.getTime() : Date.now(),
+      timestamp: dateObj ? dateObj.getTime() : null,
       rawRelTime,
       bucket,
-      timeLabel: dateObj ? timeLabel : (rawRelTime || '剛剛'),
-      fullTimeLabel: dateObj ? fullTimeLabel : (rawRelTime || '今天'),
+      timeLabel: dateObj ? timeLabel : (rawRelTime || timeLabel),
+      fullTimeLabel: dateObj ? fullTimeLabel : (rawRelTime ? `${rawRelTime}（未取得確切發文時間）` : fullTimeLabel),
       subjectBase: cleanSubject,
       preview: previewText.slice(0, 120),
       bodyText,

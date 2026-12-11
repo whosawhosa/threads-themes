@@ -145,6 +145,44 @@ const cases = [
     h.ui.searchQuery=''; h.document.hidden=true; wheel(); wheel(); h.tick(220); eq(h.reloads(),0);
     h.document.hidden=false; wheel(); wheel(); h.ui.resetPullRefresh();
     eq(h.timers.size,0); eq(h.reloads(),0);
+  }],
+  ['newest default, oldest, stable ties, unknowns at end', (h,eq) => {
+    h.ui._prefillDone=true;
+    const posts=[['unknown',null],['old',100],['new',300],['tie',300],['middle',200],['invalid',NaN]]
+      .map(([id,timestamp])=>({id,timestamp,images:[],videos:[],linkCards:[]}));
+    h.ui.ingestScrapedData({mode:'feed',posts});
+    const order=()=>h.ui.getVisiblePosts().map(p=>p.id).join(',');
+    eq(h.ui.sortMode,'newest');
+    eq(order(),'new,tie,middle,old,unknown,invalid');
+    h.ui.setSortMode('oldest');
+    eq(order(),'old,middle,new,tie,unknown,invalid');
+    eq(h.ui.canAutoLoadFeed(),true);
+    h.ui.setSortMode('default');
+    eq(order(),'unknown,old,new,tie,middle,invalid');
+  }],
+  ['date grouping preserves chronological direction', (h,eq) => {
+    const now=Date.now();
+    const groups=h.ui.groupVisiblePosts([{id:'old',timestamp:now-20*86400000},{id:'recent',timestamp:now},{id:'unknown',timestamp:null}]);
+    eq(groups.map(g=>g.bucket).join(','),'更早,今天,時間不明');
+    eq(groups.flatMap(g=>g.items).map(p=>p.id).join(','),'old,recent,unknown');
+  }],
+  ['list anchor restores visible row after insertion', (h,eq) => {
+    let position=115;
+    const row={dataset:{postId:'reading'},getBoundingClientRect:()=>({top:position,bottom:position+50})};
+    const scroll={scrollTop:300,getBoundingClientRect:()=>({top:100,bottom:600}),querySelectorAll:()=>[row]};
+    const anchor=h.ui.captureListAnchor(scroll);
+    eq(anchor.id,'reading'); eq(anchor.offset,15);
+    position=195;
+    h.ui.restoreListAnchor(scroll,anchor);
+    eq(scroll.scrollTop,380); eq(h.ui._lastListScrollTop,380);
+  }],
+  ['timestamp correction updates existing post', (h,eq) => {
+    h.ui._prefillDone=true;
+    const post=(id,timestamp)=>({id,timestamp,images:[],videos:[],linkCards:[]});
+    h.ui.ingestScrapedData({mode:'feed',posts:[post('a',null),post('b',100)]});
+    eq(h.ui.getVisiblePosts()[0].id,'b');
+    h.ui.ingestScrapedData({mode:'feed',posts:[post('a',200),post('b',100)]});
+    eq(h.ui.getVisiblePosts()[0].id,'a'); eq(h.ui.feedOrder.length,2);
   }]
 ];
 for (const [name, check] of cases) test(name, () => check(harness(context => runInNewContext(source, context)), assert.equal));

@@ -183,7 +183,7 @@
       this.activeFolder = 'inbox';
       this.activeRail = 'mail';
       this.filterMode = 'all';
-      this.sortMode = 'default';
+      this.sortMode = 'newest';
       this.searchQuery = '';
       this.authorFilter = '';
 
@@ -576,6 +576,9 @@
 
     postChanged(a, b) {
       return (
+        a.timestamp !== b.timestamp ||
+        a.timeLabel !== b.timeLabel ||
+        a.bucket !== b.bucket ||
         a.likeCount !== b.likeCount ||
         a.replyCount !== b.replyCount ||
         a.repostCount !== b.repostCount ||
@@ -690,18 +693,36 @@
       this.finishPullRefresh(scroll);
     }
 
+    isFeedSort() {
+      return ['newest', 'oldest', 'default'].includes(this.sortMode);
+    }
+
+    sortLabel() {
+      return ({ newest: '最新發文優先', oldest: '最舊發文優先',
+        default: 'Threads 推薦順序', likes: '依熱門度', replies: '依討論度' })[this.sortMode] || '排序方式';
+    }
+
+    setSortMode(mode) {
+      if (!['newest', 'oldest', 'default', 'likes', 'replies'].includes(mode) || this.sortMode === mode) return;
+      this.sortMode = mode;
+      const scroll = this.root?.querySelector('#to-list-scroll');
+      if (scroll) scroll.scrollTop = 0;
+      this._lastListScrollTop = 0;
+      this.renderMailList();
+    }
+
     canCheckForNewPosts() {
       return Boolean(this.root && !document.hidden && !this.bossMode &&
         this.activeRail === 'mail' && this.activeFolder === 'inbox' &&
         !this.searchQuery && !this.authorFilter && !this.topicFilter &&
-        !this.loadingRepliesId && this.filterMode === 'all' && this.sortMode === 'default' &&
+        !this.loadingRepliesId && this.filterMode === 'all' && this.isFeedSort() &&
         !this.loadingMore && window.TO_PARSER?.isOnHomeFeed());
     }
 
     canShowNewPostsNotice() {
       return Boolean(!this.bossMode && this.activeRail === 'mail' &&
         this.activeFolder === 'inbox' && !this.searchQuery && !this.authorFilter &&
-        !this.topicFilter && this.filterMode === 'all' && this.sortMode === 'default' &&
+        !this.topicFilter && this.filterMode === 'all' && this.isFeedSort() &&
         window.TO_PARSER?.isOnHomeFeed());
     }
 
@@ -711,7 +732,7 @@
       const count = this.pendingNewPosts.size;
       setHtml(slot, count && this.canShowNewPostsNotice() ? `
         <button type="button" class="to-new-posts-btn" data-action="show-new-posts"
-                title="將新出現的貼文加到列表上方，保留目前閱讀內容">
+                title="將新出現的貼文依目前排序加入列表，保留目前閱讀內容">
           <span aria-hidden="true">↑</span> 有 ${count} 則新文章 · 點擊查看
         </button>
       ` : '');
@@ -738,8 +759,12 @@
       this.renderRibbon();
       const scroll = this.root?.querySelector('#to-list-scroll');
       if (scroll) {
-        this._lastListScrollTop = 0;
-        scroll.scrollTop = 0;
+        const first = this.getVisiblePosts().find(post => ids.includes(post.id));
+        const row = first && Array.from(scroll.querySelectorAll?.('[data-action="select-mail"]') || [])
+          .find(el => el.dataset.postId === first.id);
+        if (row && this.sortMode !== 'default') row.scrollIntoView({ block: 'start' });
+        else scroll.scrollTop = 0;
+        this._lastListScrollTop = scroll.scrollTop;
       }
     }
 
@@ -747,7 +772,7 @@
       return Boolean(this.root && !document.hidden && !this.bossMode &&
         this.activeRail === 'mail' && this.activeFolder === 'inbox' &&
         !this.searchQuery && !this.authorFilter && !this.topicFilter &&
-        !this.loadingRepliesId && this.filterMode === 'all' && this.sortMode === 'default' &&
+        !this.loadingRepliesId && this.filterMode === 'all' && this.isFeedSort() &&
         !this.loadingMore && this.feedLoadResult !== 'stalled' &&
         window.TO_PARSER?.isOnHomeFeed());
     }
@@ -800,7 +825,7 @@
         if (!this.root || document.hidden || this.bossMode ||
             this.activeRail !== 'mail' || !window.TO_PARSER?.isOnHomeFeed() ||
             (automatic && (this.searchQuery || this.authorFilter || this.topicFilter ||
-              this.activeFolder !== 'inbox' || this.filterMode !== 'all' || this.sortMode !== 'default'))) {
+              this.activeFolder !== 'inbox' || this.filterMode !== 'all' || !this.isFeedSort()))) {
           this.finishFeedLoad('idle');
           return;
         }
@@ -865,7 +890,7 @@
 
     // Gmail zh-TW list dates: 「上午10:44」 today, 「12月10日」 this year, else 「2025/12/10」.
     gmailTimeLabel(p) {
-      if (!p.timestamp || p.isBossMock) return p.timeLabel || '';
+      if (!Number.isFinite(p.timestamp) || p.isBossMock) return p.timeLabel || '時間不明';
       const d = new Date(p.timestamp);
       const now = new Date();
       if (d.toDateString() === now.toDateString()) {
@@ -908,7 +933,7 @@
         <div class="to-gm-toolbar">
           <button class="to-gm-iconbtn small to-gm-selectall" data-action="mark-read-toggle" title="選取">${GM.checkbox}${GM.caretDown}</button>
           <button class="to-gm-iconbtn" data-action="list-refresh" title="重新整理最新貼文（列表頂端下拉亦可）">${GM.refresh}</button>
-          <button class="to-gm-iconbtn ${this.sortMode !== 'default' || this.filterMode !== 'all' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="更多">${GM.moreVert}</button>
+          <button class="to-gm-iconbtn ${this.sortMode !== 'default' || this.filterMode !== 'all' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="${escapeHtml(this.sortLabel())}">${GM.moreVert}</button>
           ${showCrumb ? `<span class="to-gm-crumb">${escapeHtml(titleText)}</span>` : ''}
           ${hasFilter ? `<button class="to-gm-clear" data-action="clear-author-filter">顯示全部</button>` : ''}
           <div class="to-gm-spacer"></div>
@@ -934,7 +959,7 @@
           <span class="to-mail-sender">${escapeHtml(p.author)}</span>
           <span class="to-gm-snippet">${chip}<span class="to-gm-subject">${escapeHtml(this.formatSubject(p))}</span><span class="to-gm-preview"> - ${escapeHtml(p.preview)}</span></span>
           <span class="to-mail-badges">${p.hasMedia ? ICONS.clip : ''}</span>
-          <span class="to-mail-time">${escapeHtml(this.gmailTimeLabel(p))}</span>
+          <span class="to-mail-time" title="${escapeHtml(p.fullTimeLabel || p.timeLabel)}">${escapeHtml(this.gmailTimeLabel(p))}</span>
         </div>
       `;
     }
@@ -990,7 +1015,16 @@
         );
       }
 
-      if (this.sortMode === 'likes') {
+      if (this.sortMode === 'newest' || this.sortMode === 'oldest') {
+        const direction = this.sortMode === 'newest' ? -1 : 1;
+        // Unknown timestamps last in either direction; stable equal times.
+        list.sort((a, b) => {
+          const knownA = Number.isFinite(a.timestamp);
+          const knownB = Number.isFinite(b.timestamp);
+          if (knownA !== knownB) return knownA ? -1 : 1;
+          return knownA ? direction * (a.timestamp - b.timestamp) : 0;
+        });
+      } else if (this.sortMode === 'likes') {
         list = [...list].sort((a, b) => b.likeCountNum - a.likeCountNum);
       } else if (this.sortMode === 'replies') {
         list = [...list].sort((a, b) => b.hasReplyCountNum - a.hasReplyCountNum);
@@ -1387,9 +1421,11 @@
           break;
         case 'list-sort':
           this.openDropdown(el, [
-            { label: `${this.sortMode === 'default' ? '✓ ' : ''}依原始時間順序`, onClick: () => { this.sortMode = 'default'; this.renderMailList(); } },
-            { label: `${this.sortMode === 'likes' ? '✓ ' : ''}依熱門度 (讚數)`, onClick: () => { this.sortMode = 'likes'; this.renderMailList(); } },
-            { label: `${this.sortMode === 'replies' ? '✓ ' : ''}依討論度 (回覆數)`, onClick: () => { this.sortMode = 'replies'; this.renderMailList(); } }
+            ...[['newest', '最新發文優先'], ['oldest', '最舊發文優先'], ['default', 'Threads 推薦順序'],
+              ['likes', '依熱門度 (讚數)'], ['replies', '依討論度 (回覆數)']].map(([mode, label]) => ({
+              label: `${this.sortMode === mode ? '✓ ' : ''}${label}`,
+              onClick: () => this.setSortMode(mode)
+            }))
           ]);
           break;
         case 'load-more':
@@ -1677,6 +1713,46 @@
       `);
     }
 
+    groupVisiblePosts(posts) {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
+      const week = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
+      const groups = [];
+      for (const post of posts) {
+        const t = post.timestamp;
+        const bucket = post.isBossMock ? (post.bucket || '今天') :
+          !Number.isFinite(t) ? '時間不明' :
+          t >= today ? '今天' : t >= yesterday ? '昨天' : t >= week ? '本週' : '更早';
+        const last = groups[groups.length - 1];
+        if (last && last.bucket === bucket) last.items.push(post);
+        else groups.push({ bucket, items: [post] });
+      }
+      return groups;
+    }
+
+    captureListAnchor(scroll) {
+      if (scroll.scrollTop <= 1) return null;
+      const viewport = scroll.getBoundingClientRect();
+      for (const row of scroll.querySelectorAll('[data-action="select-mail"]')) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom > viewport.top && rect.top < viewport.bottom) {
+          return { id: row.dataset.postId, offset: rect.top - viewport.top };
+        }
+      }
+      return null;
+    }
+
+    restoreListAnchor(scroll, anchor) {
+      if (!anchor) return;
+      const row = Array.from(scroll.querySelectorAll('[data-action="select-mail"]'))
+        .find(el => el.dataset.postId === anchor.id);
+      if (!row) return;
+      const offset = row.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      scroll.scrollTop += offset - anchor.offset;
+      this._lastListScrollTop = scroll.scrollTop;
+    }
+
     renderMailList() {
       const header = this.root.querySelector('#to-list-header');
       const scrollEl = this.root.querySelector('#to-list-scroll');
@@ -1709,7 +1785,7 @@
         <div class="to-list-actions">
           <button class="to-icon-btn" data-action="list-refresh" title="重新整理最新貼文（列表頂端下拉亦可）">${ICONS.refresh}</button>
           <button class="to-icon-btn ${this.filterMode !== 'all' ? 'active' : ''}" data-action="list-filter" data-has-dropdown="1" title="篩選郵件">${ICONS.filter}</button>
-          <button class="to-icon-btn ${this.sortMode !== 'default' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="排序方式">${ICONS.sort}</button>
+          <button class="to-icon-btn ${this.sortMode !== 'default' ? 'active' : ''}" data-action="list-sort" data-has-dropdown="1" title="${escapeHtml(this.sortLabel())}">${ICONS.sort}</button>
         </div>
       `);
 
@@ -1792,30 +1868,7 @@
         return;
       }
 
-      const bucketsOrder = ['今天', '昨天', '本週', '更早'];
-      const normBucket = (p) => (bucketsOrder.includes(p.bucket) ? p.bucket : '今天');
-
-      // groups: [{ bucket, items }]
-      let groups;
-      if (!this.bossMode && this.sortMode === 'default') {
-        // Feed order ("stack"): Threads' For-you feed isn't chronological, so
-        // fixed date buckets would insert newly loaded posts into the top
-        // groups and shove the whole list around. Keep feed order and start a
-        // new header only when the bucket changes, so new posts append at the end.
-        groups = [];
-        for (const p of posts) {
-          const b = normBucket(p);
-          const last = groups[groups.length - 1];
-          if (last && last.bucket === b) last.items.push(p);
-          else groups.push({ bucket: b, items: [p] });
-        }
-      } else {
-        const grouped = new Map(bucketsOrder.map((b) => [b, []]));
-        for (const p of posts) grouped.get(normBucket(p)).push(p);
-        groups = bucketsOrder
-          .map((b) => ({ bucket: b, items: grouped.get(b) }))
-          .filter((g) => g.items.length);
-      }
+      const groups = this.groupVisiblePosts(posts);
 
       const selectedId = this.bossMode ? this.bossSelectedId : this.selectedPostId;
       const isOffHome = !this.bossMode && Boolean(window.TO_PARSER && !window.TO_PARSER.isOnHomeFeed());
@@ -1839,7 +1892,7 @@
         if (!gmail) {
           // Keyed by the first post of the group so the header node survives appends.
           blocks.push({
-            key: `h:${bucketName}:${items[0].id}`,
+            key: `h:${bucketName}:${(this.sortMode === 'newest' || this.sortMode === 'oldest') && !this.bossMode ? 'time' : items[0].id}`,
             html: `<div class="to-bucket-header">${ICONS.caretDown}<span>${bucketName}</span></div>`
           });
         }
@@ -1869,7 +1922,7 @@
                 </div>
                 <div class="to-mail-mid">
                   <span class="to-mail-subject">${escapeHtml(subject)}</span>
-                  <span class="to-mail-time">${escapeHtml(p.timeLabel)}</span>
+                  <span class="to-mail-time" title="${escapeHtml(p.fullTimeLabel || p.timeLabel)}">${escapeHtml(p.timeLabel)}</span>
                 </div>
                 <div class="to-mail-preview">${escapeHtml(p.preview)}</div>
               </div>
@@ -1885,10 +1938,10 @@
           html: `
           <div class="to-list-footer">
             <div class="to-feed-status" role="status" aria-live="polite">
-              已顯示 ${posts.length} 則 · 共載入 ${this.feedOrder.length} 則
+              ${escapeHtml(this.sortLabel())} · 已顯示 ${posts.length} 則 · 共載入 ${this.feedOrder.length} 則
               ${this.loadingMore ? ' · 載入中…' : this.feedLoadResult === 'stalled' ? ' · 暫未取得更多貼文' : ''}
             </div>
-            <div class="to-feed-hint">${isOffHome ? '返回首頁即可繼續瀏覽' : this.searchQuery || this.authorFilter || this.topicFilter || this.activeFolder !== 'inbox' || this.filterMode !== 'all' || this.sortMode !== 'default' ? '搜尋與篩選僅針對已載入貼文' : this.feedLoadResult === 'stalled' ? '原站尚未提供下一批，請稍後手動重試' : '下滑時會自動載入下一批'}</div>
+            <div class="to-feed-hint">${isOffHome ? '返回首頁即可繼續瀏覽' : this.searchQuery || this.authorFilter || this.topicFilter || this.activeFolder !== 'inbox' || this.filterMode !== 'all' || !this.isFeedSort() ? '搜尋與篩選僅針對已載入貼文' : this.feedLoadResult === 'stalled' ? '原站尚未提供下一批，請稍後手動重試' : '下滑時會自動載入下一批'}</div>
             <button class="to-load-more-btn" data-action="${isOffHome ? 'go-home-feed' : 'load-more'}" ${this.loadingMore ? 'disabled' : ''}>
               ${this.loadingMore ? '載入中…' : isOffHome ? '返回收件匣' : this.feedLoadResult === 'stalled' ? '重試載入' : '載入更多'}
             </button>
@@ -1899,7 +1952,9 @@
 
       // Patch rows in place instead of rewriting innerHTML: appended posts are
       // just inserted at the end, so scroll position / momentum is untouched.
+      const anchor = this.captureListAnchor(scrollEl);
       patchKeyedChildren(scrollEl, blocks);
+      this.restoreListAnchor(scrollEl, anchor);
     }
 
     renderReadingPane() {
